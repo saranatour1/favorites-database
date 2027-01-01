@@ -366,7 +366,7 @@ export class Renderer {
    * Sizes are in centimetres: the item's own, and the margin its shadow needs.
    */
   picture(id: string, parts: Part[], pose: Pose, pixelsPerCm: number, target: HTMLCanvasElement, stands = true) {
-    const mesh = this.load(id, () => parts) as Loaded;
+    let mesh = this.load(id, () => parts) as Loaded;
     const view = turned(pose, [0, 0, 0]);
     const box = project(mesh, view);
     const size = { width: box.right - box.left, height: box.top - box.bottom };
@@ -393,7 +393,7 @@ export class Renderer {
     let done = 0;
     const refine = () => {
       if (!this.canRefine) return false;
-      if (done === 0) this.load(id, () => parts);
+      mesh = this.load(id, () => parts) as Loaded; // Other items may have pushed it out.
       this.begin(w, h, 1);
       this.expose(mesh, view, lens, stands ? 0.9 : 0, done, done + 4);
       done += 4;
