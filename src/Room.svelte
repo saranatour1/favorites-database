@@ -20,6 +20,10 @@
     children: Snippet;
   } = $props();
 
+  /** The desk from above, in centimetres: a corner desk, deeper on the right. */
+  const DESKTOP =
+    "M4 0H156Q160 0 160 4V104Q160 110 154 110H128C104 110 106 81 74 80H4Q0 80 0 76V4Q0 0 4 0Z";
+
   const open = $derived(view === "closet");
 
   // One centimetre, in pixels. Everything in the room is sized from it.
@@ -42,23 +46,41 @@
   <div class="layer"><div class="world">
     <div class="wall"></div>
     <div class="sun"></div>
-    <div class="floor"></div>
   </div></div>
+  <div class="layer"><div class="world"><div class="floor"></div></div></div>
 
   <div class="shade"></div>
 
   <!-- The type sits on the wall, so the furniture passes in front of it. -->
   {@render children()}
 
-  <div class="layer"><div class="world">
+  <div class="layer near"><div class="world">
     <div class="desk" style="--fw:{DESK.width};--fh:{DESK.height + 90}">
-      <!-- It runs on past both sides of the screen. -->
-      <div class="top-board"></div>
+      <div class="under"></div>
+      {@render block("steel foot", 12, 0, 6, 8, 3, 68)}
+      {@render block("steel foot", 140, 0, 6, 8, 3, 98)}
+      {@render block("steel bar", 16, 66, 34, 128, 5, 4)}
+      {@render block("steel leg", 12, 3, 36, 8, 69, 8)}
+      {@render block("steel leg", 140, 3, 48, 8, 69, 8)}
     </div>
   </div></div>
-  <div class="layer"><div class="world">
+  <div class="layer near"><div class="world">
     <div class="desk" style="--fw:{DESK.width};--fh:{DESK.height + 90}">
-      <div class="front-board"></div>
+      <!-- The curved edge is the same outline, stacked up to its thickness. -->
+      {#each [1.8, 1.35, 0.9, 0.45, 0] as down (down)}
+        <svg class={["top", { edge: down }]} viewBox="0 0 160 110" style="--down:{down}" aria-hidden="true">
+          <path d={DESKTOP} />
+          {#if !down}
+            <radialGradient id="light" cx="0.62" cy="0.3" r="0.75">
+              <stop offset="0" stop-color="#fffdf6" />
+              <stop offset="0.45" stop-color="#eeeae4" />
+              <stop offset="1" stop-color="#c9bcb4" />
+            </radialGradient>
+            <path d={DESKTOP} class="lit" />
+          {/if}
+        </svg>
+      {/each}
+      <div class="mat"></div>
       {#if desk.some((spot) => spot.y > 0)}
         {@render block("walnut", 0, DESK.shelfY - 3, 0, DESK.shelfWidth, 3, DESK.shelfDepth)}
       {/if}
@@ -116,7 +138,7 @@
     position: absolute;
     inset: 0;
     pointer-events: none;
-    background: radial-gradient(ellipse 75% 85% at 62% 50%, transparent 40%, rgb(20 4 0 / 0.55));
+    background: radial-gradient(ellipse 75% 85% at 62% 50%, transparent 40%, rgb(20 4 0 / 0.5));
   }
   .layer {
     position: absolute;
@@ -151,11 +173,11 @@
     transition: transform 1.2s cubic-bezier(0.5, 0, 0.1, 1);
   }
   [data-view="desk"] .world {
-    --in: 330;
+    --in: 262;
     --tip: -12deg;
     --turn: 4deg;
-    --cx: -108;
-    --cy: 106;
+    --cx: -99;
+    --cy: 97;
   }
   [data-view="closet"] .world {
     --in: 60;
@@ -166,10 +188,10 @@
   }
   @media (max-aspect-ratio: 1/1) {
     [data-view="desk"] .world {
-      --in: 285;
+      --in: 240;
       --turn: 2deg;
-      --cx: -82;
-      --cy: 156;
+      --cx: -74;
+      --cy: 150;
     }
     [data-view="closet"] .world {
       --in: 285;
@@ -186,7 +208,7 @@
     width: calc(1800 * var(--u));
     height: calc(700 * var(--u));
     background:
-      linear-gradient(to top, #5a2012 0 calc(9 * var(--u)), #3d140a calc(9 * var(--u)) calc(9.8 * var(--u)), transparent calc(9.8 * var(--u))),
+      linear-gradient(to top, #8c3b22 0 calc(9 * var(--u)), #3d140a calc(9 * var(--u)) calc(9.8 * var(--u)), transparent calc(9.8 * var(--u))),
       url(./textures/plaster.svg) 0 0 / calc(260 * var(--u)),
       radial-gradient(ellipse calc(150 * var(--u)) calc(120 * var(--u)) at calc(850 * var(--u)) 82%, #b9552f, transparent),
       radial-gradient(ellipse calc(230 * var(--u)) calc(230 * var(--u)) at calc(1180 * var(--u)) 80%, #a84b2b, transparent),
@@ -207,16 +229,15 @@
   }
   .floor {
     position: absolute;
-    left: calc(-900 * var(--u));
+    left: calc(-500 * var(--u));
     top: 0;
-    width: calc(1800 * var(--u));
-    height: calc(560 * var(--u));
+    width: calc(1100 * var(--u));
+    height: calc(230 * var(--u));
     transform-origin: top;
     transform: rotateX(90deg);
     background:
-      radial-gradient(ellipse calc(360 * var(--u)) calc(260 * var(--u)) at 48% 24%, rgb(255 170 90 / 0.22), transparent),
       repeating-linear-gradient(90deg, rgb(40 15 8 / 0.5) 0 calc(0.5 * var(--u)), transparent calc(0.5 * var(--u)) calc(17 * var(--u))),
-      repeating-linear-gradient(90deg, #4f2413 0 calc(17 * var(--u)), #582917 calc(17 * var(--u)) calc(34 * var(--u)), #481f0f calc(34 * var(--u)) calc(51 * var(--u)));
+      repeating-linear-gradient(90deg, #7a4023 0 calc(17 * var(--u)), #86492a calc(17 * var(--u)) calc(34 * var(--u)), #713a1f calc(34 * var(--u)) calc(51 * var(--u)));
   }
 
   .desk,
@@ -252,7 +273,7 @@
     transform: translateZ(calc(var(--d) * var(--u)));
     background: var(--face);
   }
-  .top {
+  .block .top {
     width: 100%;
     height: calc(var(--d) * var(--u));
     transform-origin: top;
@@ -270,40 +291,72 @@
   .right {
     transform: translateX(calc(var(--w) * var(--u))) rotateY(-90deg);
   }
-  .walnut,
-  .top-board,
-  .front-board {
+  .walnut {
     --grain: url(./textures/wood.svg) 0 0 / calc(190 * var(--u)) calc(68 * var(--u));
-    --face: var(--grain), #6b351b;
-    --lid: var(--grain), #8a4d2a;
-    --side: #4a2310;
+    --face: var(--grain), #6b4a24;
+    --lid: var(--grain), #8a6334;
+    --side: #4a3216;
   }
-  .top-board,
-  .front-board {
+  .steel {
+    --face: linear-gradient(90deg, #8f989f, #eceeee 38%, #d5d8d9 60%, #79828a);
+    --lid: linear-gradient(90deg, #aeb6bb, #e6e8e8);
+    --side: linear-gradient(90deg, #6f7a84, #a9b1b7);
+  }
+  .foot :global(i) {
+    border-radius: calc(0.9 * var(--u));
+  }
+  .bar {
+    --face: linear-gradient(#5d6872, #98a2a9);
+  }
+  /* The desk's own shadow on the floor. */
+  .under {
     position: absolute;
-    left: calc(-130 * var(--u));
-    width: calc(330 * var(--u));
-  }
-  .top-board {
-    bottom: calc(8 * var(--u));
-    height: calc(66 * var(--u));
+    left: calc(-40 * var(--u));
+    bottom: calc(-150 * var(--u));
+    width: calc(250 * var(--u));
+    height: calc(150 * var(--u));
     transform-origin: top;
     transform: rotateX(90deg);
-    /* The window's light falls across it, and fades towards the ends. */
-    background:
-      radial-gradient(ellipse 30% 95% at 62% 40%, rgb(255 178 104 / 0.5), transparent),
-      linear-gradient(90deg, rgb(22 5 0 / 0.72) 24%, transparent 52% 74%, rgb(22 5 0 / 0.6)),
-      var(--grain), #a05c35;
+    background: radial-gradient(ellipse 50% 50%, rgb(24 6 2 / 0.72) 35%, transparent);
   }
-  .front-board {
-    bottom: 0;
-    height: calc(74 * var(--u));
-    transform: translateZ(calc(66 * var(--u)));
+  .top {
+    position: absolute;
+    left: 0;
+    bottom: calc(-36 * var(--u));
+    width: calc(160 * var(--u));
+    height: calc(110 * var(--u));
+    transform-origin: top;
+    transform: translateY(calc(var(--down) * var(--u))) rotateX(90deg);
+    fill: #e9e9e6;
+  }
+  .edge {
+    fill: #b9b0aa;
+  }
+  .lit {
+    fill: url(#light);
+    stroke: #fff;
+    stroke-width: 0.35;
+  }
+  /* The black leather mat under the keyboard. */
+  .mat {
+    position: absolute;
+    left: calc(12 * var(--u));
+    bottom: calc(-6 * var(--u));
+    width: calc(102 * var(--u));
+    height: calc(80 * var(--u));
+    transform-origin: top;
+    transform: translateY(calc(-0.3 * var(--u))) rotateX(90deg);
+  }
+  .mat::before {
+    content: "";
+    position: absolute;
+    inset: calc(34 * var(--u)) 0 calc(4 * var(--u));
+    border-radius: calc(1.6 * var(--u));
+    box-shadow: 0 calc(0.4 * var(--u)) calc(0.8 * var(--u)) rgb(10 16 26 / 0.55), inset 0 0 0 calc(0.18 * var(--u)) rgb(255 255 255 / 0.09);
     background:
-      linear-gradient(rgb(255 200 140 / 0.55), transparent calc(0.5 * var(--u))),
-      linear-gradient(transparent calc(4.6 * var(--u)), #120502 calc(5 * var(--u)), #1e0a04),
-      linear-gradient(90deg, rgb(22 5 0 / 0.7) 24%, transparent 55% 72%, rgb(22 5 0 / 0.6)),
-      var(--grain), #7a4022;
+      radial-gradient(ellipse 60% 90% at 55% 30%, rgb(255 240 220 / 0.17), transparent),
+      url(./textures/leather.svg) 0 0 / calc(22 * var(--u)),
+      #1b1b1e;
   }
   .teal {
     --face: linear-gradient(100deg, #22606f, #123a46);

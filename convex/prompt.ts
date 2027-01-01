@@ -10,7 +10,7 @@ Each part has:
 - size: [width, height, depth], the full size before rotation. A torus lies flat: width and depth are the outside, height is the tube thickness.
 - color: "#rrggbb"
 - rot (optional): [x, y, z] in degrees, applied x first, then y, then z
-- finish (optional): matte, satin, metal or glow (for screens and lights)
+- finish (optional): matte, satin, metal, pearl (glass with a rainbow sheen) or glow (for screens and lights)
 - round (optional, box only): 0 to 1, how round the four upright edges are. 1 makes a pill.
 - taper (optional, cylinder only): top width divided by bottom width. 0 makes a cone.
 - points: for extrude, an outline of 3 to ${LIMITS.points} [x, y] points from -0.5 to 0.5, in order around the shape, seen from the front and pushed through the depth. It may be concave but may not cross itself. For lathe, 2 to ${LIMITS.points} [radius, height] points from 0 to 1, bottom to top, spun around y.

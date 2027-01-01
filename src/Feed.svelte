@@ -3,6 +3,7 @@
   import { pickFields } from "./lib/fields";
   import { drawn, hangs, type Item } from "./lib/layout";
   import { clamp, ease, mix } from "./lib/motion";
+  import { rest } from "./lib/pictures";
   import { canDrawHtml, Renderer, type Placement } from "./lib/render";
 
   let {
@@ -70,6 +71,9 @@
   let held = false;
   let frame = 0;
   let last = 0;
+  // Once nothing moves, the item's real light is worked out and faded in.
+  let still = "";
+  let glow = 0;
 
   const notes = (item: Item) => item.summary.split(/(?<=[.!?])\s+/).filter(Boolean);
 
@@ -83,6 +87,8 @@
     const [wide, tall, deep] = mesh.max.map((v, i) => v - mesh.min[i]);
     const phone = w < h * 1.05;
     const box = phone ? { x: 0.53, y: 0.73, w: 0.84, h: 0.46 } : { x: 0.665, y: 0.53, w: 0.56, h: 0.86 };
+    // Low things are seen from higher up, so there's more of them to see.
+    const lie = mix(0.62, 0.2, clamp(tall / Math.max(wide, deep) / 0.6, 0, 1));
     const across = Math.hypot(wide, deep) * 0.94;
     const perCm = Math.min((box.w * w) / across, (box.h * h) / (tall + across * 0.24));
     return {
@@ -90,7 +96,7 @@
       y: (box.y + off * 1.12) * h,
       perCm: perCm * (1 - Math.min(Math.abs(off), 1) * 0.18),
       yaw: 0.45 + turn.yaw + (calm ? 0 : off * 1.5),
-      pitch: clamp(0.2 + turn.pitch, -0.6, 1.3),
+      pitch: clamp(lie + turn.pitch, -0.6, 1.3),
       depth: 1,
     };
   }
@@ -147,6 +153,7 @@
         panel.style.opacity = String(alpha);
       }
     }
+    let settled: [string, Placement, number] | null = null;
     for (const index of near) {
       const off = index - at;
       if (Math.abs(off) >= 1) continue;
@@ -159,13 +166,26 @@
         spot = Object.fromEntries(keys.map((key) => [key, mix(a[key], spot[key], e)])) as Placement;
         follow(a, spot);
       }
-      renderer.thing(item._id, spot, hangs(item) ? 0 : 0.8);
+      const shadow = hangs(item) ? 0 : 0.8;
+      renderer.thing(item._id, spot, shadow);
+      if (off === 0) settled = [item._id, spot, shadow];
     }
 
     if (travel === 1 && !arrived) arrived = true;
     if (travel === 0 && heading < 0) return ondone();
     const moving = Math.abs(spin.yaw) + Math.abs(spin.pitch) > 0.02;
-    if (travel !== (heading > 0 ? 1 : 0) || (moving && !held)) wake();
+    if (travel !== (heading > 0 ? 1 : 0) || (moving && !held)) {
+      still = "";
+      return wake();
+    }
+    if (!settled || held) return void (still = "");
+    const pose = JSON.stringify([settled, w, h]);
+    const again = pose !== still;
+    still = pose;
+    if (again) glow = 0;
+    const ready = glow > 0 || renderer.refine(...settled, again);
+    if (ready) renderer.show((glow = Math.min(glow + seconds / 0.35, 1)));
+    if (glow < 1 && renderer.canRefine) wake();
   }
 
   const density = (w: number) => Math.min(devicePixelRatio, 2, 2800 / w);
@@ -219,6 +239,7 @@
       field.style.backgroundColor = fieldAt(first);
       return;
     }
+    rest(true);
     if (canDrawHtml) element.addEventListener("paint", paint);
     let height = scroller.clientHeight;
     scroller.scrollTop = first * height;
@@ -237,6 +258,7 @@
       wake();
     });
     return () => {
+      rest(false);
       watch.disconnect();
       cancelAnimationFrame(frame);
       renderer?.dispose();

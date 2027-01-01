@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { drawn, hangs, type Spot } from "./lib/layout";
+  import { hangs, type Spot } from "./lib/layout";
   import { picture } from "./lib/pictures";
 
   let { spot, sharp, lifted, onpick }: { spot: Spot; sharp: number; lifted: boolean; onpick: (id: string) => void } =
@@ -13,7 +13,9 @@
 
   function paint(canvas: HTMLCanvasElement) {
     $effect(() => {
-      size = picture(drawn(spot.item), spot.pose, sharp * spot.scale, canvas, !hanging);
+      const drawing = picture(spot, sharp, canvas);
+      size = drawing.size;
+      return drawing.stop;
     });
   }
 </script>
@@ -48,6 +50,12 @@
     bottom: auto;
     top: calc(100% - var(--y) * var(--u));
     margin-top: calc(-9 * var(--u));
+  }
+  /* Small things stay easy to tap. */
+  .item::after {
+    content: "";
+    position: absolute;
+    inset: min(0px, (var(--h) * var(--u) - 72px) / 2) min(0px, (var(--w) * var(--u) - 72px) / 2);
   }
   /* Room around the item for its shadow. */
   span {

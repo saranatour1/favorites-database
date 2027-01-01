@@ -10,7 +10,7 @@ type Vec3 = [number, number, number];
 type Vec2 = [number, number];
 type Emit = (x: number, y: number, z: number, nx: number, ny: number, nz: number) => void;
 
-const FINISH = { matte: 0, satin: 85, metal: 170, glow: 255 };
+const FINISH = { matte: 0, satin: 85, metal: 170, pearl: 212, glow: 255 };
 const TURN = Math.PI * 2;
 const SMOOTH = Math.cos(0.75); // Corners sharper than about 43 degrees stay hard.
 
@@ -53,7 +53,7 @@ export function buildMesh(parts: Part[]): Mesh {
   return { data, count, min, max };
 }
 
-function rotation([rx, ry, rz]: number[]) {
+export function rotation([rx, ry, rz]: number[]) {
   const [sx, cx, sy, cy, sz, cz] = [rx, ry, rz].flatMap((d) => {
     const a = (d * Math.PI) / 180;
     return [Math.sin(a), Math.cos(a)];
@@ -77,7 +77,7 @@ const SHAPES: Record<Part["shape"], (part: Part, emit: Emit) => void> = {
       [1, -1, 3],
     ];
     for (const [x, y, quarter] of corners) {
-      const steps = r > 0 ? 6 : 0;
+      const steps = r > 0.4 ? 8 : r > 0 ? 3 : 0;
       for (let i = 0; i <= steps; i++) {
         const a = ((quarter + i / Math.max(steps, 1)) * TURN) / 4;
         outline.push([
@@ -92,7 +92,7 @@ const SHAPES: Record<Part["shape"], (part: Part, emit: Emit) => void> = {
   },
 
   extrude({ size: [w, h, d], points = [] }, emit) {
-    const outline = points.map(([x, y]): Vec2 => [x * w, y * h]);
+    const outline = curve(points.map(([x, y]): Vec2 => [x * w, y * h]), true);
     prism(outline, d, Math.min(d * 0.46, Math.min(w, h) * 0.07, 2.5), emit);
   },
 
@@ -101,12 +101,14 @@ const SHAPES: Record<Part["shape"], (part: Part, emit: Emit) => void> = {
   },
 
   lathe({ size: [w, h, d], points = [] }, emit) {
-    lathe(points as Vec2[], w, h, d, emit);
+    const real = curve(points.map(([r, y]): Vec2 => [(r * w) / 2, y * h]), false);
+    lathe(real.map(([r, y]): Vec2 => [(r * 2) / w, y / h]), w, h, d, emit);
   },
 
   sphere({ size: [w, h, d] }, emit) {
-    const ring = Array.from({ length: 15 }, (_, i): Vec2 => {
-      const a = (i / 14) * Math.PI;
+    const steps = Math.max(w, h, d) > 3 ? 28 : 10;
+    const ring = Array.from({ length: steps + 1 }, (_, i): Vec2 => {
+      const a = (i / steps) * Math.PI;
       return [Math.sin(a), 0.5 - Math.cos(a) / 2];
     });
     lathe(ring, w, h, d, emit);
@@ -114,8 +116,8 @@ const SHAPES: Record<Part["shape"], (part: Part, emit: Emit) => void> = {
 
   torus({ size: [w, tube, d] }, emit) {
     const point = (i: number, j: number): [Vec3, Vec3] => {
-      const a = (i / 32) * TURN;
-      const b = (j / 12) * TURN;
+      const a = (i / 72) * TURN;
+      const b = (j / 20) * TURN;
       const out = Math.cos(b) * tube * 0.5;
       const normal: Vec3 = [Math.cos(a) * Math.cos(b), Math.sin(b), Math.sin(a) * Math.cos(b)];
       return [
@@ -123,8 +125,8 @@ const SHAPES: Record<Part["shape"], (part: Part, emit: Emit) => void> = {
         normal,
       ];
     };
-    for (let i = 0; i < 32; i++) {
-      for (let j = 0; j < 12; j++) quad(emit, point(i, j), point(i, j + 1), point(i + 1, j + 1), point(i + 1, j));
+    for (let i = 0; i < 72; i++) {
+      for (let j = 0; j < 20; j++) quad(emit, point(i, j), point(i, j + 1), point(i + 1, j + 1), point(i + 1, j));
     }
   },
 };
@@ -134,10 +136,39 @@ function quad(emit: Emit, a: Corner, b: Corner, c: Corner, d: Corner) {
   for (const [p, n] of [a, b, c, a, c, d]) emit(...p, ...n);
 }
 
+/** Rounds off gentle bends. Sharp corners and straight runs stay as they are. */
+function curve(points: Vec2[], closed: boolean): Vec2[] {
+  const count = points.length;
+  const at = (i: number) => points[closed ? (i + count) % count : Math.min(Math.max(i, 0), count - 1)];
+  const way = (i: number) => [at(i + 1)[0] - at(i)[0], at(i + 1)[1] - at(i)[1], Math.hypot(at(i + 1)[0] - at(i)[0], at(i + 1)[1] - at(i)[1])];
+  // The direction through a point leans towards its longer side, which stays straight.
+  const through = (i: number, own: number[]): Vec2 => {
+    const [a, b] = [way(i - 1), way(i)];
+    const bend = (a[0] * b[0] + a[1] * b[1]) / (a[2] * b[2] || 1);
+    if (!a[2] || !b[2] || bend < SMOOTH) return [own[0] / own[2], own[1] / own[2]];
+    const length = Math.hypot(a[0] + b[0], a[1] + b[1]);
+    return [(a[0] + b[0]) / length, (a[1] + b[1]) / length];
+  };
+  const out: Vec2[] = closed ? [] : [points[0]];
+  for (let i = 0; i < (closed ? count : count - 1); i++) {
+    const own = way(i);
+    if (!own[2]) continue;
+    const [p, q, u, v] = [at(i), at(i + 1), through(i, own), through(i + 1, own)];
+    const bent = 1 - (u[0] * v[0] + u[1] * v[1]) > 1e-4;
+    const steps = bent ? (count > 40 ? 2 : 4) : 1;
+    for (let k = 1; k <= steps; k++) {
+      const t = k / steps;
+      const [a, b, c, d] = [2 * t ** 3 - 3 * t * t + 1, t ** 3 - 2 * t * t + t, 3 * t * t - 2 * t ** 3, t ** 3 - t * t];
+      out.push([0, 1].map((j) => a * p[j] + b * own[2] * u[j] + c * q[j] + d * own[2] * v[j]) as Vec2);
+    }
+  }
+  return out;
+}
+
 /** Spins a [radius, height] profile around y. */
 function lathe(profile: Vec2[], w: number, h: number, d: number, emit: Emit) {
   const size = Math.max(w, d);
-  const steps = size > 5 ? 64 : size > 2 ? 32 : 16;
+  const steps = size > 5 ? 96 : size > 2 ? 32 : 16;
   const p = profile.map(([r, y]): Vec2 => [r, (y - 0.5) * h]);
   const slopes = p.slice(1).map(([r, y], i): Vec2 => {
     const dr = ((r - p[i][0]) * (w + d)) / 4;
@@ -195,7 +226,7 @@ function prism(source: Vec2[], depth: number, bevel: number, emit: Emit) {
 
   // From the back face, over the edge, along the side, to the front face.
   const rings: { z: number; inset: number; tilt: number }[] = [];
-  const steps = 4;
+  const steps = bevel > 0.1 ? 4 : 2;
   for (let i = 0; i <= steps; i++) {
     const a = (1 - i / steps) * (Math.PI / 2);
     rings.push({ z: -depth / 2 + bevel * (1 - Math.sin(a)), inset: bevel * (1 - Math.cos(a)), tilt: -a });
@@ -223,7 +254,7 @@ function prism(source: Vec2[], depth: number, bevel: number, emit: Emit) {
   }
 
   const cap = outline.map((_, i) => at(i, bevel));
-  for (const triangle of triangulate(cap)) {
+  for (const triangle of triangulate(outline)) { // The inset copy can fold over itself at corners.
     for (const i of triangle) emit(cap[i][0], cap[i][1], depth / 2, 0, 0, 1);
     for (const i of [...triangle].reverse()) emit(cap[i][0], cap[i][1], -depth / 2, 0, 0, -1);
   }
@@ -259,22 +290,25 @@ function area(points: Vec2[]) {
 
 const cross = (a: Vec2, b: Vec2, c: Vec2) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
 
-/** Ear clipping. Outlines have at most 64 points, so it stays quick. */
+/** Ear clipping. Outlines have at most a few hundred points, so it stays quick. */
 function triangulate(points: Vec2[]): number[][] {
   const left = points.map((_, i) => i);
   const triangles: number[][] = [];
   while (left.length > 3) {
+    // The shortest cut first. Long slivers would stick out once the edges are rounded.
     let best = -1;
-    for (let i = 0; i < left.length && best < 0; i++) {
+    let shortest = Infinity;
+    for (let i = 0; i < left.length; i++) {
       const [a, b, c] = [left[(i + left.length - 1) % left.length], left[i], left[(i + 1) % left.length]];
       const [pa, pb, pc] = [points[a], points[b], points[c]];
-      if (cross(pa, pb, pc) <= 1e-9) continue;
+      const cut = (pa[0] - pc[0]) ** 2 + (pa[1] - pc[1]) ** 2;
+      if (cut >= shortest || cross(pa, pb, pc) <= 1e-9) continue;
       const blocked = left.some((k) => {
         if (k === a || k === b || k === c) return false;
         const p = points[k];
         return cross(pa, pb, p) >= 0 && cross(pb, pc, p) >= 0 && cross(pc, pa, p) >= 0;
       });
-      if (!blocked) best = i;
+      if (!blocked) [best, shortest] = [i, cut];
     }
     // A crossed outline has no clean ear. Clip anything, so it still draws.
     const i = Math.max(best, 0);

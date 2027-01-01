@@ -21,6 +21,7 @@ const vFinish = v.union(
   v.literal("matte"),
   v.literal("satin"),
   v.literal("metal"),
+  v.literal("pearl"),
   v.literal("glow"),
 );
 
@@ -50,7 +51,7 @@ export const vParts = v.array(vPart);
 
 export type Part = Infer<typeof vPart>;
 
-export const LIMITS = { parts: 60, points: 64, name: 60, summary: 280, cm: 250 };
+export const LIMITS = { parts: 160, points: 64, name: 60, summary: 280, cm: 250 };
 
 const inRange = (n: unknown, min: number, max: number) =>
   typeof n === "number" && Number.isFinite(n) && n >= min && n <= max;

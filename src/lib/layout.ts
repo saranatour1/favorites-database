@@ -1,6 +1,7 @@
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "../../convex/_generated/api";
 import { onHanger } from "./hanger";
+import { rotation } from "./mesh";
 import type { Pose } from "./render";
 
 export type Item = Omit<FunctionReturnType<typeof api.items.listPublic>[number], "_id"> & { _id: string };
@@ -13,7 +14,7 @@ export const drawn = (item: Item) => (hangs(item) ? onHanger(item.parts) : item.
 export type Spot = { item: Item; x: number; y: number; z: number; scale: number; pose: Pose };
 export type ClosetPage = Spot[];
 
-export const DESK = { width: 150, depth: 66, height: 74, shelfY: 128, shelfWidth: 118, shelfDepth: 24 };
+export const DESK = { width: 160, depth: 80, height: 74, shelfY: 128, shelfWidth: 118, shelfDepth: 24 };
 export const CLOSET = { width: 132, depth: 58, height: 206, railWidth: 80, railY: 168, topY: 176, floorY: 8 };
 export const CUBBIES = [140, 104, 68, 32];
 
@@ -22,15 +23,27 @@ const FRONT = { yaw: 0.42, pitch: 0.14 };
 const atDesk = (x: number): Pose => ({ yaw: 0.5 - (x / DESK.width) * 0.95, pitch: 0.24 });
 const HANGING = { yaw: 1.02, pitch: 0.1 };
 
-const spread = (item: Item, axis: 0 | 1 | 2) =>
-  Math.max(...item.parts.map((p) => p.at[axis] + p.size[axis] / 2)) -
-  Math.min(...item.parts.map((p) => p.at[axis] - p.size[axis] / 2));
+/** How far an item reaches from its own middle, along each axis. */
+function spread(item: Item) {
+  const [min, max] = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
+  for (const { at, size, rot = [0, 0, 0] } of item.parts) {
+    const turn = rotation(rot);
+    for (let corner = 0; corner < 8; corner++) {
+      const [x, y, z] = size.map((side, axis) => ((corner >> axis) & 1 ? side : -side) / 2);
+      turn(x, y, z).forEach((v, axis) => {
+        min[axis] = Math.min(min[axis], at[axis] + v);
+        max[axis] = Math.max(max[axis], at[axis] + v);
+      });
+    }
+  }
+  return max.map((v, axis) => v - min[axis]);
+}
 
 /** Rough width and height on screen, before the exact picture is drawn. */
-const size = (item: Item, pose: Pose) => ({
-  w: spread(item, 0) * Math.cos(pose.yaw) + spread(item, 2) * Math.sin(pose.yaw),
-  h: spread(item, 1),
-});
+function size(item: Item, pose: Pose) {
+  const [wide, tall, deep] = spread(item);
+  return { w: wide * Math.cos(pose.yaw) + deep * Math.sin(pose.yaw) * 0.7, h: tall };
+}
 
 /** Shrinks things that are too big, and enlarges tiny ones so they can be tapped. */
 const fit = ({ w, h }: { w: number; h: number }, maxW: number, maxH: number) =>
@@ -59,16 +72,24 @@ function row(items: Item[], space: { x: number; width: number; maxW: number; max
   return rest;
 }
 
+/** The widest in the middle, small things next to it and the rest outside. */
+function middle(items: Item[]) {
+  const [widest, ...rest] = [...items].sort((a, b) => size(b, FRONT).w - size(a, FRONT).w);
+  const [left, right]: Item[][] = [[], []];
+  rest.reverse().forEach((item, i) => (i % 4 === 0 || i % 4 === 3 ? left.unshift(item) : right.push(item)));
+  return widest ? [...left, widest, ...right] : [];
+}
+
 export function arrange(items: Item[]): { desk: Spot[]; closet: ClosetPage[] } {
   const desk: Spot[] = [];
   const byHeight = items
     .filter((item) => item.spot === "desk")
     .sort((a, b) => size(b, FRONT).h - size(a, FRONT).h);
-  // Tall things stand at the back, low ones in front, small ones on the shelf.
-  const tall = byHeight.filter((item) => size(item, FRONT).h > 16);
-  const low = byHeight.filter((item) => size(item, FRONT).h <= 16);
-  let left = row(tall, { x: 6, width: DESK.width - 12, maxW: 64, maxH: 46, y: 0, z: 22, most: 3 }, desk);
-  left = [...left, ...row(low, { x: 10, width: DESK.width - 20, maxW: 46, maxH: 16, y: 0, z: 52, most: 4 }, desk)];
+  // Tall things stand at the back, low ones on the mat in front, the rest on the shelf.
+  const tall = byHeight.filter((item) => size(item, FRONT).h > 20);
+  const low = byHeight.filter((item) => size(item, FRONT).h <= 20);
+  let left = row(tall, { x: 0, width: DESK.width - 8, maxW: 62, maxH: 66, y: 0, z: 22, most: 3 }, desk);
+  left = [...left, ...row(middle(low.slice(0, 5)), { x: 10, width: DESK.width - 16, maxW: 46, maxH: 21, y: 0, z: 56, most: 5 }, desk), ...low.slice(5)];
   left = row(left, { x: 4, width: DESK.shelfWidth - 8, maxW: 30, maxH: 24, y: DESK.shelfY - DESK.height, z: 12, most: 5 }, desk);
   for (const spot of desk) spot.pose = atDesk(spot.x);
 
