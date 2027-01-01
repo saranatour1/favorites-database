@@ -1,9 +1,5 @@
 import type { Part } from "../../convex/model";
 
-/**
- * Turns an item's parts into triangles. Each vertex is 20 bytes: position
- * (3 floats), normal (3 signed bytes and padding), colour (3 bytes) and finish.
- */
 export const STRIDE = 20;
 export type Mesh = { data: ArrayBuffer; count: number; min: Vec3; max: Vec3 };
 type Vec3 = [number, number, number];
@@ -12,7 +8,7 @@ type Emit = (x: number, y: number, z: number, nx: number, ny: number, nz: number
 
 const FINISH = { matte: 0, leather: 42, satin: 85, metal: 170, pearl: 212, glow: 255 };
 const TURN = Math.PI * 2;
-const SMOOTH = Math.cos(0.75); // Corners sharper than about 43 degrees stay hard.
+const SMOOTH = Math.cos(0.75);
 
 export function buildMesh(parts: Part[]): Mesh {
   const values: number[] = [];
@@ -53,7 +49,6 @@ export function buildMesh(parts: Part[]): Mesh {
   return { data, count, min, max };
 }
 
-/** Wraps flat triangles around an upright cylinder, cut into strips so they follow the curve. */
 function wrap(radius: number, width: number, emit: Emit): Emit {
   const strip = Math.max(radius * 0.09, width / 96);
   const corners: number[][] = [];
@@ -116,14 +111,12 @@ const SHAPES: Record<Part["shape"], (part: Part, emit: Emit) => void> = {
         ]);
       }
     }
-    // The outline is the plan seen from below, so its axis points up.
     const bevel = Math.min(Math.min(w, h, d) * 0.12, 0.5);
     prism(outline, h, bevel, (x, y, z, nx, ny, nz) => emit(x, z, -y, nx, nz, -ny));
   },
 
   extrude({ size: [w, h, d], points = [], bend }, emit) {
     const outline = curve(points.map(([x, y]): Vec2 => [x * w, y * h]), true);
-    // Thin strokes, such as handwriting, get a finer edge. Half their width is area over length.
     const next = (i: number) => outline[(i + 1) % outline.length];
     const area = Math.abs(outline.reduce((sum, [x, y], i) => sum + x * next(i)[1] - next(i)[0] * y, 0)) / 2;
     const length = outline.reduce((sum, [x, y], i) => sum + Math.hypot(next(i)[0] - x, next(i)[1] - y), 0);
@@ -146,7 +139,6 @@ const SHAPES: Record<Part["shape"], (part: Part, emit: Emit) => void> = {
     const end = (part.points ?? []).length - 1;
     const cells = (part.holes ?? []).map(([x, z, size]) => ({ x, z, size, reach: (size * HOLE_PITCH) / Math.sqrt(3) }));
     const [near, far] = [Math.min(...cells.map((c) => c.z - c.reach)), Math.max(...cells.map((c) => c.z + c.reach))];
-    /** Inside the ring around a hole, which draws its own piece of the surface. */
     const taken = ([x, , z]: Vec3) =>
       z > near && z < far && cells.some((cell) => {
         const [dx, dz] = [Math.abs(x - cell.x), Math.abs(z - cell.z)];
@@ -160,7 +152,6 @@ const SHAPES: Record<Part["shape"], (part: Part, emit: Emit) => void> = {
         const [m, c] = [(u + v) / 2, (a + b) / 2];
         for (const [i, j] of [[u, m], [m, v]]) for (const [k, l] of [[a, c], [c, b]]) patch(i, j, k, l, depth + 1);
       } else if (cells.length) {
-        // Neighbours can be finer, so each piece reaches a little under the next one.
         const [x, y] = [(v - u) * 0.06, (b - a) * 0.06];
         const [i, j, k, l] = [Math.max(u - x, 0), Math.min(v + x, end), Math.max(a - y, 0), Math.min(b + y, Math.PI)];
         quad(emit, at(i, l), at(j, l), at(j, k), at(i, k));
@@ -190,7 +181,7 @@ const SHAPES: Record<Part["shape"], (part: Part, emit: Emit) => void> = {
       };
       for (let k = 0; k < 12; k++) {
         const [a, b] = [on(size / Math.sqrt(3), k), on(size / Math.sqrt(3), k + 1)];
-        quad(emit, on(reach * 1.04, k), a, b, on(reach * 1.04, k + 1)); // Overlaps, so no gap shows.
+        quad(emit, on(reach * 1.04, k), a, b, on(reach * 1.04, k + 1));
         const deep = ([p, n]: Corner) => p.map((v, i) => v - n[i] * HOLE_DEPTH) as Vec3;
         const turn = ((k + 0.5) / 12) * TURN;
         const wall: Vec3 = [-Math.cos(turn), 0, -Math.sin(turn)];
@@ -227,11 +218,10 @@ const SHAPES: Record<Part["shape"], (part: Part, emit: Emit) => void> = {
 
 type Corner = [Vec3, Vec3];
 
-const HOLE_PITCH = 1.34; // From one hole to the next, so their rims meet.
+const HOLE_PITCH = 1.34;
 const HOLE_DEPTH = 0.2;
 
-/** A shell's surface: `u` counts its cross-sections, `a` goes over the top from its +x side to its -x side. */
-export function shellSurface({ size: [w, h, d], points = [], round = 0.5 }: Pick<Part, "size" | "points" | "round">) {
+function shellSurface({ size: [w, h, d], points = [], round = 0.5 }: Pick<Part, "size" | "points" | "round">) {
   const end = points.length - 1;
   const bend = 1 - round * 0.5;
   const spot = (u: number, a: number): Vec3 => {
@@ -240,7 +230,6 @@ export function shellSurface({ size: [w, h, d], points = [], round = 0.5 }: Pick
     const [p, q] = [points[i], points[i + 1]];
     const [before, after] = [points[i - 1] ?? p, points[i + 2] ?? q];
     const [along, wide, tall, lean] = p.map((v, k) => {
-      // Slopes follow the distance along the body, so uneven sections don't ripple.
       const slope = (l: number[], r: number[]) => ((r[k] - l[k]) / (r[0] - l[0] || 1)) * (q[0] - p[0]);
       const [b, c] = [slope(before, q), slope(p, after)];
       return k === 0
@@ -265,8 +254,7 @@ export function shellSurface({ size: [w, h, d], points = [], round = 0.5 }: Pick
   return { at, spot, end };
 }
 
-/** The place on a shell's top right above x and z. */
-export function shellFind({ at, spot, end }: ReturnType<typeof shellSurface>, x: number, z: number): Corner {
+function shellFind({ at, spot, end }: ReturnType<typeof shellSurface>, x: number, z: number): Corner {
   let [a, u] = [Math.PI / 2, end / 2];
   for (let round = 0; round < 2; round++) {
     for (let [low, high, k] = [0, end, 0]; k < 18; k++) {
@@ -286,12 +274,10 @@ function quad(emit: Emit, a: Corner, b: Corner, c: Corner, d: Corner) {
   for (const [p, n] of [a, b, c, a, c, d]) emit(...p, ...n);
 }
 
-/** Rounds off gentle bends. Sharp corners and straight runs stay as they are. */
 function curve(points: Vec2[], closed: boolean): Vec2[] {
   const count = points.length;
   const at = (i: number) => points[closed ? (i + count) % count : Math.min(Math.max(i, 0), count - 1)];
   const way = (i: number) => [at(i + 1)[0] - at(i)[0], at(i + 1)[1] - at(i)[1], Math.hypot(at(i + 1)[0] - at(i)[0], at(i + 1)[1] - at(i)[1])];
-  // The direction through a point leans towards its longer side, which stays straight.
   const through = (i: number, own: number[]): Vec2 => {
     const [a, b] = [way(i - 1), way(i)];
     const bend = (a[0] * b[0] + a[1] * b[1]) / (a[2] * b[2] || 1);
@@ -315,7 +301,6 @@ function curve(points: Vec2[], closed: boolean): Vec2[] {
   return out;
 }
 
-/** Spins a [radius, height] profile around y. */
 function lathe(profile: Vec2[], w: number, h: number, d: number, emit: Emit) {
   const size = Math.max(w, d);
   const steps = size > 5 ? 96 : size > 2 ? 32 : 16;
@@ -345,7 +330,6 @@ function lathe(profile: Vec2[], w: number, h: number, d: number, emit: Emit) {
   });
 }
 
-/** Pushes an outline through z, with rounded-over front and back edges. */
 function prism(source: Vec2[], depth: number, bevel: number, emit: Emit) {
   let outline = source.filter((p, i) => {
     const q = source[(i + 1) % source.length];
@@ -374,7 +358,6 @@ function prism(source: Vec2[], depth: number, bevel: number, emit: Emit) {
     return [(a[0] + b[0]) / length, (a[1] + b[1]) / length];
   };
 
-  // From the back face, over the edge, along the side, to the front face.
   const rings: { z: number; inset: number; tilt: number }[] = [];
   const steps = bevel > 0.1 ? 4 : 2;
   for (let i = 0; i <= steps; i++) {
@@ -404,13 +387,12 @@ function prism(source: Vec2[], depth: number, bevel: number, emit: Emit) {
   }
 
   const cap = outline.map((_, i) => at(i, bevel));
-  for (const triangle of triangulate(outline)) { // The inset copy can fold over itself at corners.
+  for (const triangle of triangulate(outline)) {
     for (const i of triangle) emit(cap[i][0], cap[i][1], depth / 2, 0, 0, 1);
     for (const i of [...triangle].reverse()) emit(cap[i][0], cap[i][1], -depth / 2, 0, 0, -1);
   }
 }
 
-/** The shortest way across the shape, so a bevel can't fold a thin strip over. */
 function thinnest(outline: Vec2[], edges: Vec2[]) {
   let least = Infinity;
   outline.forEach((p, i) => {
@@ -440,12 +422,10 @@ function area(points: Vec2[]) {
 
 const cross = (a: Vec2, b: Vec2, c: Vec2) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
 
-/** Ear clipping. Outlines have at most a few hundred points, so it stays quick. */
 function triangulate(points: Vec2[]): number[][] {
   const left = points.map((_, i) => i);
   const triangles: number[][] = [];
   while (left.length > 3) {
-    // The shortest cut first. Long slivers would stick out once the edges are rounded.
     let best = -1;
     let shortest = Infinity;
     for (let i = 0; i < left.length; i++) {
@@ -460,7 +440,6 @@ function triangulate(points: Vec2[]): number[][] {
       });
       if (!blocked) [best, shortest] = [i, cut];
     }
-    // A crossed outline has no clean ear. Clip anything, so it still draws.
     const i = Math.max(best, 0);
     triangles.push([left[(i + left.length - 1) % left.length], left[i], left[(i + 1) % left.length]]);
     left.splice(i, 1);

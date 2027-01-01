@@ -1,6 +1,5 @@
 import type { Part } from "../../convex/model";
 
-/** A wire hook above the collar, and a wooden bar across the shoulders. */
 export function onHanger(parts: Part[]): Part[] {
   const top = Math.max(...parts.map((p) => p.at[1] + p.size[1] / 2));
   return [

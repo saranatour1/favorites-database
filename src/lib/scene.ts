@@ -1,7 +1,6 @@
 import type { Part } from "../../convex/model";
 import { buildMesh, STRIDE, type Mesh } from "./mesh";
 
-/** HTML-in-Canvas, in Chrome 157 and later. TypeScript doesn't know it yet. */
 type HtmlInCanvas = {
   texElementSubImage2D(target: number, level: number, x: number, y: number, element: Element, config: { width: number; height: number }): void;
 };
@@ -17,25 +16,17 @@ export const canDrawHtml =
 export type Vec = [number, number, number];
 type Matrix = Float32Array;
 
-/**
- * Looks from `eye` at `look`. `fov` is the height of the view in radians, and
- * `shift` slides the picture across the screen without changing its perspective.
- */
 export type Camera = { eye: Vec; look: Vec; fov: number; shift: [number, number] };
-/** One thing in the scene: its model, and where it stands. Turns are in radians. */
 export type Thing = { id: string; parts: () => Part[]; at: Vec; yaw?: number; scale?: number; seed?: number };
-/** Where light is, and how far around `centre` things cast shadows. */
 export type Look = { studio: boolean; centre: Vec; radius: number };
 
-/** Late sun through a window, from the left and above. */
 const SUN = unit([-0.6, 0.5, 0.62]);
-/** The one lamp over a card. */
 const LAMP = unit([-0.55, 0.78, 0.5]);
 
 const COMMON = `#version 300 es
 precision highp float;
-uniform vec3 lamp; // the way to the light
-uniform vec4 reach; // middle of what casts shadows, and its radius
+uniform vec3 lamp;
+uniform vec4 reach;
 vec3 toLight(vec3 p) {
   vec3 across = normalize(cross(vec3(0., 1., .001), lamp));
   p = (p - reach.xyz) / reach.w;
@@ -64,7 +55,7 @@ layout(location=1) in vec3 normal;
 layout(location=2) in vec4 color;
 uniform mat4 model;
 uniform mat4 camera;
-uniform vec2 nudge; // moves the picture by part of a pixel, for clean edges
+uniform vec2 nudge;
 out vec3 vNormal;
 out vec3 vPlace;
 out vec3 vWorld;
@@ -85,11 +76,11 @@ in vec3 vPlace;
 in vec3 vWorld;
 in vec4 vColor;
 uniform vec3 eye;
-uniform vec4 pass; // one light's color and its share of the picture. Share 0 draws it all at once.
-uniform bool sunny; // whether this pass is the sun, which comes through the window
+uniform vec4 pass;
+uniform bool sunny;
 uniform bool studio;
-uniform int kind; // 0 a thing, 1 the wall, 2 the floor, 3 a slab of stone
-uniform vec2 self; // a thing's own number and size
+uniform int kind;
+uniform vec2 self;
 uniform sampler2D depths;
 uniform mediump sampler2DShadow blocked;
 out vec4 pixel;
@@ -110,7 +101,6 @@ float clear(vec3 at) {
   if (any(greaterThan(abs(at - .5), vec3(.5)))) return 1.;
   return texture(blocked, vec3(at.xy, at.z - .0016));
 }
-/** Soft shadows in one go, for while things move. */
 float lit(vec3 at, float spin) {
   if (any(greaterThan(abs(at - .5), vec3(.5)))) return 1.;
   float ground = at.z - .0022, sum = 0., found = 0.;
@@ -128,7 +118,6 @@ float lit(vec3 at, float spin) {
   return light / 12.;
 }
 
-/** How much sun gets through the window, out of sight to the left, towards p. */
 float window(vec3 p, vec3 anchor, vec2 size) {
   vec3 across = normalize(cross(vec3(0., 1., 0.), SUN)), along = cross(SUN, across), q = p - anchor;
   vec3 hit = q + lamp * (190. - dot(q, SUN)) / max(dot(lamp, SUN), .2);
@@ -139,13 +128,11 @@ float window(vec3 p, vec3 anchor, vec2 size) {
   vec2 open = smoothstep(vec2(1.9) - soft * .5, vec2(1.9) + soft * .5, bar);
   return frame.x * frame.y * open.x * open.y;
 }
-/** What of the sun or the lamp reaches p, before things get in the way. */
 float beam(vec3 p) {
   if (studio) { float r = length(p.xz - reach.xz) / reach.w; return exp(-r * r * .42); }
   return max(window(p, vec3(-52., 88., 20.), vec2(74., 62.)), window(p, vec3(262., 104., 50.), vec2(70., 78.)));
 }
 
-/** What a shiny thing sees: a dim warm room, and a tall window. */
 vec3 room(vec3 r, float blur) {
   vec3 key = studio ? LAMP : SUN;
   vec3 across = normalize(cross(vec3(0., 1., 0.), key)), along = cross(key, across);
@@ -159,7 +146,6 @@ vec3 room(vec3 r, float blur) {
   return c;
 }
 
-/** A quiet picture for a screen: hills in the evening, different on each one. */
 vec3 picture(vec3 base, vec2 q) {
   q /= self.y;
   float high = q.y;
@@ -178,11 +164,9 @@ void main() {
   if (kind == 0 && !gl_FrontFacing) n = -n;
   vec3 base = pow(vColor.rgb, vec3(2.2));
   float finish = vColor.a, near = length(fwidth(vPlace));
-  // Detail too fine to see fades out.
   float fine = clamp(1.4 - near * 9., 0., 1.);
   float shine = 0., veil = 1.;
   if (kind == 1) {
-    // Brushed plaster, and a skirting board.
     float a = cloud(vec3(vWorld.xy * .035, 1.)), b = cloud(vec3(vWorld.xy * vec2(.22, .3), 4.));
     base = mix(vec3(.27, .066, .032), vec3(.42, .125, .064), a) * (.86 + b * .28);
     float broad = clamp(1.3 - near * 1.6, 0., 1.);
@@ -201,7 +185,6 @@ void main() {
     n = normalize(n + vec3((vein - .5) * .1, 0., 0.));
     shine = .5;
   } else if (kind == 3) {
-    // Honed slate, lost in the dark further out.
     vec3 q = vWorld / reach.w;
     float a = cloud(q * 3.1), b = cloud(q * vec3(9., 1., 15.)), c = cloud(q * 46.);
     base = mix(vec3(.030, .024, .019), vec3(.088, .070, .052), a * .6 + b * .5) * (.8 + c * .4);
@@ -213,7 +196,6 @@ void main() {
     float patchy = speck(vPlace * .55) * .6 + speck(vPlace * 1.7) * .4 - .5;
     vec3 rough = vec3(speck(vPlace * 9.), speck(vPlace * 9. + 40.), speck(vPlace * 9. + 80.)) - .5;
     if (finish > .1 && finish < .2) {
-      // Leather: soft pebbles, with a little shine on top of each.
       vec3 q = vPlace * 7.;
       float a = speck(q), pebble = smoothstep(.25, .7, a);
       n = normalize(n + (vec3(speck(q + vec3(.35, 0., 0.)), speck(q + vec3(0., .35, 0.)), speck(q + vec3(0., 0., .35))) - a) * -1.3 * fine);
@@ -225,7 +207,6 @@ void main() {
     } else if (finish < .9) {
       bool metal = finish > .5 && finish < .75;
       n = normalize(n + rough * (metal ? .045 : .01) * fine);
-      // Blasted aluminium glitters very finely.
       if (metal) base *= 1. + (speck(vPlace * 42.) - .5) * .3 * clamp(1.5 - near * 24., .25, 1.);
       base *= 1. + patchy * .1;
     }
@@ -238,7 +219,6 @@ void main() {
     open = whole ? lit(at, grain(gl_FragCoord.xy) * 6.28) : clear(at);
     if (whole || sunny) open *= beam(vWorld);
   }
-  // A dim room, warmer from the walls, and darker low down where less of it reaches.
   vec3 sky = studio ? mix(vec3(.012, .009, .007), vec3(.05, .042, .036), n.y * .5 + .5) * beam(vWorld)
                     : mix(vec3(.13, .07, .045), vec3(.20, .165, .15), n.y * .5 + .5) + vec3(.10, .09, .085) * max(-n.x, 0.);
   vec3 light = whole ? sky + (studio ? vec3(3.3, 2.5, 1.65) : vec3(2.7, 2.04, 1.38)) * max(facing, 0.) * open : pass.rgb * max(facing, 0.) * open;
@@ -259,7 +239,6 @@ void main() {
     if (self.y > 11.) shade = picture(base, vPlace.xy);
     shade = (shade + room(r, .04) * (.012 + glance * .35)) * share;
   } else if (finish > .75) {
-    // Glass over a fine grating: panels cut at an angle, each throwing its own rainbow.
     float cut = step(vPlace.x * .9 + 9.2, vPlace.z + 8.) * .31 + step(vPlace.z + 8., 6.4 - vPlace.x * .7) * .17;
     float turn = r.x * 1.1 + r.y * .9 + cut;
     vec3 rainbow = clamp(1.6 * cos(6.283 * (turn * 1.5 + vec3(0., .33, .67))) + .25, 0., 1.);
@@ -271,7 +250,7 @@ void main() {
     shade = base * light + room(r, finish < .2 ? .3 : .09) * ((finish < .2 ? .035 : .035) + glance * .4) * seen * share;
   } else {
     shade = base * light;
-    shade += base * pow(1. - max(dot(n, e), 0.), 2.5) * .3 * light; // Cloth catches light at its edge.
+    shade += base * pow(1. - max(dot(n, e), 0.), 2.5) * .3 * light;
   }
   shade *= veil;
   pixel = vec4(whole ? print(shade, gl_FragCoord.xy) : shade, 1.);
@@ -284,7 +263,6 @@ precision highp float;
 uniform sampler2D image;
 out vec4 pixel;
 void main() { pixel = texelFetch(image, ivec2(gl_FragCoord.xy), 0); }`;
-/** Turns the summed light of many passes into a picture. */
 const DEVELOP_FRAGMENT = `#version 300 es
 precision highp float;
 uniform sampler2D image;
@@ -297,11 +275,10 @@ void main() {
   pixel = vec4(print(sum.rgb * float(PASSES) / count / max(cover, 1e-4), gl_FragCoord.xy) * cover, cover);
 }`;
 
-/** The page's own type, printed on the wall: it catches the light that falls there. */
 const PAGE_FRAGMENT = `#version 300 es
 precision highp float;
-uniform sampler2D image; // the page
-uniform sampler2D wall; // the wall's summed light
+uniform sampler2D image;
+uniform sampler2D wall;
 uniform float count;
 out vec4 pixel;
 void main() {
@@ -312,7 +289,6 @@ void main() {
 }`;
 
 type Pass = { lamp: Vec; color: Vec; nudge: [number, number]; sunny: boolean };
-/** Light taken one direction at a time: a soft sun, and the glow of the room around. */
 function passes(studio: boolean) {
   const halton = (i: number, base: number) => {
     let [f, r] = [1, 0];
@@ -333,13 +309,11 @@ function passes(studio: boolean) {
     const y = 1 - (2 * i + 1) / skies;
     const [a, r] = [i * 2.39996, Math.sqrt(1 - y * y)];
     const lamp: Vec = [Math.cos(a) * r, y, Math.sin(a) * r];
-    // Cool from the window's side, and warm where light comes back off the walls and the floor.
     const [side, back] = [Math.max(-lamp[0], 0) * Math.max(lamp[2] + 0.4, 0), Math.max(lamp[0] * 0.5 - lamp[2] * 0.8, 0)];
     const room = y > -0.1 ? [0.13 + side * 0.3 + back * 0.34, 0.105 + side * 0.28 + back * 0.15, 0.1 + side * 0.27 + back * 0.085] : [0.12, 0.055, 0.03];
     const dark = y > 0 ? [0.02 + back * 0.24, 0.017 + back * 0.13, 0.015 + back * 0.075] : [0.012, 0.009, 0.007];
     list.push({ lamp, color: (studio ? dark : room).map((c) => (c * 4) / skies) as Vec, nudge: [0, 0], sunny: false });
   }
-  // Sun and sky take turns, so the picture looks right long before it is done.
   const mixed: Pass[] = [];
   const [sun, sky] = [list.slice(0, suns), list.slice(suns)];
   const order = sky.map((_, i) => sky[(i * 17) % skies]);
@@ -356,7 +330,6 @@ type Program = { program: WebGLProgram; at: Record<(typeof NAMES)[number], WebGL
 
 type Layer = "back" | "front" | "both";
 
-/** Draws a whole scene in one light. Nothing runs between calls. */
 export class Scene {
   private gl: WebGL2RenderingContext;
   private depth: Program;
@@ -364,11 +337,9 @@ export class Scene {
   private add: Program;
   private develop: Program;
   private print: Program;
-  /** The page's HTML, as last painted. */
   private page: { image: WebGLTexture; size: string } | null = null;
   private meshes = new Map<string, Loaded>();
   private shadow: WebGLFramebuffer;
-  /** What the shadow map holds, so it isn't drawn again when only the camera moves. */
   private cast = "";
   private films: Record<string, Film> = {};
   private light: Pass[];
@@ -389,7 +360,6 @@ export class Scene {
     this.print = link(gl, QUAD_VERTEX, counted(PAGE_FRAGMENT));
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     this.canRefine = !!gl.getExtension("EXT_color_buffer_float") || !!gl.getExtension("EXT_color_buffer_half_float");
-    // One depth texture, read two ways: as distances, and as a soft yes or no.
     this.shadow = gl.createFramebuffer();
     const depths = gl.createTexture();
     gl.activeTexture(gl.TEXTURE1);
@@ -417,7 +387,6 @@ export class Scene {
     gl.enable(gl.DEPTH_TEST);
   }
 
-  /** Uploads a model once. Its key changes when its parts do. */
   load(id: string, parts: () => Part[]): Mesh {
     return this.meshes.get(id) ?? this.keep(id, buildMesh(parts()));
   }
@@ -436,7 +405,6 @@ export class Scene {
     return loaded;
   }
 
-  /** Forgets models that aren't in use any more. */
   only(ids: Set<string>) {
     for (const [id, mesh] of this.meshes) {
       if (ids.has(id) || id.startsWith("plane")) continue;
@@ -451,7 +419,6 @@ export class Scene {
     if (this.canvas.height !== height) this.canvas.height = height;
   }
 
-  /** Draws everything at once, with shadows that are nearly right, for while things move. */
   draw(things: Thing[], camera: Camera, look: Look, layer: Layer) {
     const gl = this.gl;
     const key = this.studio ? LAMP : SUN;
@@ -459,17 +426,15 @@ export class Scene {
     if (cast !== this.cast) this.throwShadows(things, look, key);
     this.cast = cast;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    if (layer === "front") gl.clear(gl.DEPTH_BUFFER_BIT); // It goes over what's there.
+    if (layer === "front") gl.clear(gl.DEPTH_BUFFER_BIT);
     else this.clear();
     this.fill(things, camera, look, layer, { lamp: key, color: [0, 0, 0], nudge: [0, 0], sunny: true }, 0);
   }
 
-  /** Forgets the worked-out light. Call it when anything has moved. */
   restart() {
     this.done = 0;
   }
 
-  /** Works out the real light, `steps` directions at a time. Returns how far it is, from 0 to 1. */
   refine(things: Thing[], camera: Camera, look: Look, layers: Layer[], steps: number) {
     const gl = this.gl;
     for (const pass of this.light.slice(this.done, this.done + steps)) {
@@ -493,7 +458,6 @@ export class Scene {
     return this.done / this.light.length;
   }
 
-  /** Puts the worked-out light on the canvas, over what's there. */
   show(layer: Layer) {
     const gl = this.gl;
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
@@ -509,7 +473,6 @@ export class Scene {
     this.gl.clear(this.gl.COLOR_BUFFER_BIT | this.gl.DEPTH_BUFFER_BIT);
   }
 
-  /** Copies live HTML into a texture. Call it from the canvas's paint event. */
   copyPage(element: Element) {
     const gl = this.gl;
     const [width, height] = [this.canvas.width, this.canvas.height];
@@ -522,7 +485,6 @@ export class Scene {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       this.copy ??= gl.createFramebuffer();
     }
-    // Copying draws over what's there, so the last copy has to go first.
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.copy);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.page.image, 0);
     gl.clearColor(0, 0, 0, 0);
@@ -532,7 +494,6 @@ export class Scene {
     (gl as unknown as HtmlInCanvas).texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, element, { width, height });
   }
 
-  /** Draws the copied HTML over what's there. `lit` is a layer whose light it stands in. */
   showPage(lit?: Layer) {
     const gl = this.gl;
     if (this.page?.size !== `${this.canvas.width}x${this.canvas.height}`) return;
@@ -587,7 +548,6 @@ export class Scene {
     return (this.films[name] = film);
   }
 
-  /** From the light's side, to learn what it can't reach. */
   private throwShadows(things: Thing[], look: Look, lamp: Vec) {
     const gl = this.gl;
     const { program, at } = this.depth;
@@ -651,7 +611,6 @@ const ROOM: [string, number, Vec[]][] = [
 ];
 const STONE: [string, number, Vec[]][] = [["plane stone", 3, [[-600, 0, 400], [600, 0, 400], [-600, 0, -900], [600, 0, -900]]]];
 
-/** A flat sheet, as two triangles. */
 function plane([a, b, c, d]: Vec[]): Mesh {
   const n = unit(cross([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]));
   const data = new ArrayBuffer(6 * STRIDE);
@@ -665,14 +624,12 @@ function plane([a, b, c, d]: Vec[]): Mesh {
 
 const extent = (mesh: Mesh) => Math.hypot(...mesh.max.map((v, i) => Math.max(Math.abs(v), Math.abs(mesh.min[i]))));
 
-/** Where a thing stands, as a matrix. Column-major. */
 export function stand({ at, yaw = 0, scale = 1 }: Pick<Thing, "at" | "yaw" | "scale">): Matrix {
   const [s, c] = [Math.sin(yaw) * scale, Math.cos(yaw) * scale];
   return new Float32Array([c, 0, -s, 0, 0, scale, 0, 0, s, 0, c, 0, ...at, 1]);
 }
 
-/** From the scene to the screen. Column-major. */
-export function project({ eye, look, fov, shift }: Camera, aspect: number): Matrix {
+function project({ eye, look, fov, shift }: Camera, aspect: number): Matrix {
   const back = unit([eye[0] - look[0], eye[1] - look[1], eye[2] - look[2]]);
   const side = unit(cross([0, 1, 0], back));
   const up = cross(back, side);
@@ -700,7 +657,6 @@ function hidden(mesh: Mesh, model: Matrix, lens: Matrix) {
   return [0, 1].some((axis) => seen.every((p) => p[axis] > p[3]) || seen.every((p) => p[axis] < -p[3]));
 }
 
-/** The box a thing takes up on screen, from 0 to 1, from the top left. */
 export function outline(points: number[][], camera: Camera, aspect: number) {
   const lens = project(camera, aspect);
   const at = points.map((p) => times(lens, p)).map(([x, y, , w]) => [(x / w + 1) / 2, (1 - y / w) / 2]);
@@ -709,7 +665,6 @@ export function outline(points: number[][], camera: Camera, aspect: number) {
 }
 export const bounds = (mesh: Mesh, thing: Pick<Thing, "at" | "yaw" | "scale">) => corners(mesh).map((p) => times(stand(thing), p).slice(0, 3));
 
-/** Finds where to stand so that `points` fill `box`, looking along the given angles. */
 export function framed(points: number[][], box: { left: number; top: number; right: number; bottom: number }, aspect: number, { yaw, pitch, fov }: { yaw: number; pitch: number; fov: number }): Camera {
   const axis = (i: number) => points.map((p) => p[i]);
   const look = [0, 1, 2].map((i) => (Math.min(...axis(i)) + Math.max(...axis(i))) / 2) as Vec;
@@ -732,7 +687,6 @@ export function framed(points: number[][], box: { left: number; top: number; rig
   return camera;
 }
 
-/** The thing a ray from the eye through the screen meets first. x and y go from 0 to 1. */
 export function pick(things: { thing: Thing; parts: Part[] }[], { eye, look, fov, shift }: Camera, aspect: number, x: number, y: number) {
   const back = unit([eye[0] - look[0], eye[1] - look[1], eye[2] - look[2]]);
   const side = unit(cross([0, 1, 0], back));
@@ -764,7 +718,6 @@ export function pick(things: { thing: Thing; parts: Part[] }[], { eye, look, fov
   return found;
 }
 
-/** A part's turn, x then y then z, as rows. */
 function spin([rx, ry, rz]: number[] = [0, 0, 0]) {
   const [a, b, c] = [rx, ry, rz].map((v) => (v * Math.PI) / 180);
   const [sx, cx, sy, cy, sz, cz] = [Math.sin(a), Math.cos(a), Math.sin(b), Math.cos(b), Math.sin(c), Math.cos(c)];

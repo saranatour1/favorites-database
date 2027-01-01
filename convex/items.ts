@@ -1,152 +1,95 @@
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
-import {
-  internalMutation,
-  internalQuery,
-  query,
-  type MutationCtx,
-} from "./_generated/server";
-import { startDraft } from "./draft";
-import { checkLink, checkParts, checkStand, checkText, vCategory, vParts, vSpot, vStatus } from "./model";
+import { internalMutation, internalQuery, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { checkItem, vChanges, vItem, vNewItem, vStatus } from "./model";
 
 const MAX_ITEMS = 200;
-const STILL_DRAFTING = "This item is still being drafted. Try again in a minute.";
 
-/** The only public function. It lists its fields one by one on purpose. */
-export const listPublic = query({
-  args: {},
-  returns: v.array(
-    v.object({
-      _id: v.id("items"),
-      name: v.string(),
-      summary: v.string(),
-      category: vCategory,
-      spot: vSpot,
-      parts: vParts,
-      link: v.optional(v.string()),
-      stand: v.optional(v.array(v.number())),
-    }),
-  ),
-  handler: async (ctx) => {
-    const items = await ctx.db
-      .query("items")
-      .withIndex("by_status", (q) => q.eq("status", "public"))
-      .take(MAX_ITEMS);
-    return items.map(({ _id, name, summary, category, spot, parts, link, stand }) => ({
-      _id,
-      name,
-      summary,
-      category,
-      spot,
-      parts,
-      ...(link ? { link } : {}),
-      ...(stand ? { stand } : {}),
-    }));
-  },
-});
+export const vOwnerItem = vItem.extend({ id: v.string(), category: v.string(), status: vStatus });
 
-export const vOwnerItem = v.object({
-  id: v.string(),
-  name: v.string(),
-  summary: v.string(),
-  category: vCategory,
-  spot: vSpot,
-  status: vStatus,
-  partCount: v.number(),
-  link: v.union(v.string(), v.null()),
-  stand: v.union(v.array(v.number()), v.null()),
-  leftOut: v.array(v.string()),
-  error: v.union(v.string(), v.null()),
-});
+const withStatus = (ctx: QueryCtx, status: Doc<"items">["status"]) =>
+  ctx.db.query("items").withIndex("by_status", (q) => q.eq("status", status));
 
-const forOwner = (item: Doc<"items">) => ({
-  id: item._id as string,
-  name: item.name,
-  summary: item.summary,
-  category: item.category,
-  spot: item.spot,
-  status: item.status,
-  partCount: item.parts.length,
-  link: item.link ?? null,
-  stand: item.stand ?? null,
-  leftOut: item.leftOut ?? [],
-  error: item.error ?? null,
-});
+const modelOf = async (ctx: QueryCtx, itemId: Id<"items">) =>
+  (await ctx.db
+    .query("models")
+    .withIndex("by_itemId", (q) => q.eq("itemId", itemId))
+    .unique())!;
 
-async function load(ctx: MutationCtx, rawId: string) {
+async function forOwner(ctx: QueryCtx, { _id, _creationTime, categoryId, ...item }: Doc<"items">) {
+  return { ...item, id: _id as string, category: (await ctx.db.get("categories", categoryId))!.name };
+}
+
+async function load(ctx: QueryCtx, rawId: string) {
   const id = ctx.db.normalizeId("items", rawId);
   const item = id && (await ctx.db.get("items", id));
   if (!item) throw new ConvexError(`No item with id ${rawId}. Call list_items to see the ids.`);
   return item;
 }
 
-async function afterChange(ctx: MutationCtx, id: Id<"items">) {
-  return forOwner((await ctx.db.get("items", id))!);
+async function categoryId(ctx: MutationCtx, category: string) {
+  const name = category.trim().toLowerCase();
+  const known = await ctx.db
+    .query("categories")
+    .withIndex("by_name", (q) => q.eq("name", name))
+    .unique();
+  return known?._id ?? (await ctx.db.insert("categories", { name }));
 }
+
+export const listPublic = query({
+  args: {},
+  returns: v.array(vNewItem.extend({ _id: v.id("items") })),
+  handler: async (ctx) => {
+    const items = await withStatus(ctx, "public").take(MAX_ITEMS);
+    return await Promise.all(
+      items.map(async ({ _id, name, summary, categoryId, spot, link, stand }) => {
+        const [category, { parts }] = await Promise.all([ctx.db.get("categories", categoryId), modelOf(ctx, _id)]);
+        return { _id, name, summary, category: category!.name, spot, link, stand, parts };
+      }),
+    );
+  },
+});
 
 export const listForOwner = internalQuery({
   args: { status: v.optional(vStatus) },
   returns: v.array(vOwnerItem),
   handler: async (ctx, { status }) => {
-    const items = status
-      ? await ctx.db
-          .query("items")
-          .withIndex("by_status", (q) => q.eq("status", status))
-          .order("desc")
-          .take(MAX_ITEMS)
-      : await ctx.db.query("items").order("desc").take(MAX_ITEMS);
-    return items.map(forOwner);
+    const items = status ? withStatus(ctx, status) : ctx.db.query("items");
+    return await Promise.all((await items.order("desc").take(MAX_ITEMS)).map((item) => forOwner(ctx, item)));
   },
 });
 
 export const add = internalMutation({
-  args: {
-    name: v.string(),
-    summary: v.string(),
-    category: vCategory,
-    spot: vSpot,
-    parts: vParts,
-    link: v.optional(v.string()),
-    stand: v.optional(v.array(v.number())),
-  },
+  args: vNewItem,
   returns: vOwnerItem,
   handler: async (ctx, args) => {
-    checkText(args.name, args.summary);
-    checkParts(args.parts);
-    if (args.link !== undefined) checkLink(args.link);
-    if (args.stand) checkStand(args.stand);
-    return afterChange(ctx, await ctx.db.insert("items", { ...args, status: "draft" }));
+    checkItem(args);
+    const { category, parts, ...item } = args;
+    const itemId = await ctx.db.insert("items", {
+      ...item,
+      categoryId: await categoryId(ctx, category),
+      status: "draft",
+    });
+    await ctx.db.insert("models", { itemId, parts });
+    return forOwner(ctx, await load(ctx, itemId));
   },
 });
 
 export const update = internalMutation({
-  args: {
-    id: v.string(),
-    name: v.optional(v.string()),
-    summary: v.optional(v.string()),
-    category: v.optional(vCategory),
-    spot: v.optional(vSpot),
-    parts: v.optional(vParts),
-    link: v.optional(v.string()),
-    stand: v.optional(v.array(v.number())),
-  },
+  args: vChanges.extend({ id: v.string() }),
   returns: vOwnerItem,
   handler: async (ctx, { id, ...changes }) => {
-    const item = await load(ctx, id);
-    if (item.status === "drafting") throw new ConvexError(STILL_DRAFTING);
-    checkText(changes.name ?? item.name, changes.summary ?? item.summary);
-    if (changes.parts) checkParts(changes.parts);
-    if (changes.link) checkLink(changes.link);
-    if (changes.stand?.length) checkStand(changes.stand);
-    const rescued = item.status === "failed" && changes.parts;
-    await ctx.db.patch("items", item._id, {
-      ...changes,
-      ...(changes.link === "" ? { link: undefined } : {}),
-      ...(changes.stand?.length === 0 ? { stand: undefined } : {}),
-      ...(changes.spot ? { chosenSpot: changes.spot } : {}),
-      ...(rescued ? { status: "draft" as const, error: undefined } : {}),
+    const { _id } = await load(ctx, id);
+    checkItem(changes);
+    const { category, parts, link, stand, ...rest } = changes;
+    await ctx.db.patch("items", _id, {
+      ...rest,
+      ...(category !== undefined && { categoryId: await categoryId(ctx, category) }),
+      ...(link !== undefined && { link: link ?? undefined }),
+      ...(stand !== undefined && { stand: stand ?? undefined }),
     });
-    return afterChange(ctx, item._id);
+    if (parts) await ctx.db.patch("models", (await modelOf(ctx, _id))._id, { parts });
+    return forOwner(ctx, await load(ctx, id));
   },
 });
 
@@ -155,40 +98,14 @@ export const setVisibility = internalMutation({
   returns: vOwnerItem,
   handler: async (ctx, args) => {
     const item = await load(ctx, args.id);
-    if (args.public === (item.status === "public")) return forOwner(item);
-    if (!args.public) {
-      await ctx.db.patch("items", item._id, { status: "draft" });
-      return afterChange(ctx, item._id);
+    const status = args.public ? "public" : "draft";
+    if (item.status !== status) {
+      if (args.public && (await withStatus(ctx, "public").take(MAX_ITEMS)).length === MAX_ITEMS) {
+        throw new ConvexError(`The site shows at most ${MAX_ITEMS} items. Take one off the site first.`);
+      }
+      await ctx.db.patch("items", item._id, { status });
     }
-    if (item.status === "drafting") throw new ConvexError(STILL_DRAFTING);
-    checkText(item.name, item.summary);
-    checkParts(item.parts);
-    const live = await ctx.db
-      .query("items")
-      .withIndex("by_status", (q) => q.eq("status", "public"))
-      .take(MAX_ITEMS);
-    if (live.length >= MAX_ITEMS) {
-      throw new ConvexError(`The site shows at most ${MAX_ITEMS} items. Take one off the site first.`);
-    }
-    await ctx.db.patch("items", item._id, { status: "public", error: undefined });
-    return afterChange(ctx, item._id);
-  },
-});
-
-export const redraft = internalMutation({
-  args: { id: v.string(), note: v.optional(v.string()) },
-  returns: vOwnerItem,
-  handler: async (ctx, { id, note }) => {
-    const item = await load(ctx, id);
-    if (item.status === "public") {
-      throw new ConvexError("This item is public. Take it off the site first with set_visibility.");
-    }
-    if (item.status === "drafting") throw new ConvexError("This item is already being drafted.");
-    if (!item.photo) {
-      throw new ConvexError("This item has no photo. Call add_photo, or update_item with new parts.");
-    }
-    await startDraft(ctx, item._id, note);
-    return afterChange(ctx, item._id);
+    return forOwner(ctx, { ...item, status });
   },
 });
 
@@ -196,9 +113,9 @@ export const remove = internalMutation({
   args: { id: v.string() },
   returns: v.object({ deleted: v.string() }),
   handler: async (ctx, { id }) => {
-    const item = await load(ctx, id);
-    if (item.photo) await ctx.storage.delete(item.photo);
-    await ctx.db.delete("items", item._id);
-    return { deleted: item.name };
+    const { _id, name } = await load(ctx, id);
+    await ctx.db.delete("models", (await modelOf(ctx, _id))._id);
+    await ctx.db.delete("items", _id);
+    return { deleted: name };
   },
 });

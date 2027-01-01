@@ -3,12 +3,10 @@ dist
 .convex
 .DS_Store
 
-# Never commit env files or keys
 .env
 .env.*
 !.env.example
 
-# Photos of real things stay private
 *.jpg
 *.jpeg
 *.png

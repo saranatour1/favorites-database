@@ -1,15 +1,13 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 import { internal } from "../convex/_generated/api";
 import http from "../convex/http";
 import { mcp } from "../convex/mcp";
-import { box, callTool, countPhotos, getItem, insertItem, makeKey, rpc, setup, SITE, storePhoto, thing, type T } from "./helpers";
+import { box, callTool, insertItem, makeKey, rpc, setup, tables, thing, type T } from "./helpers";
 
 let t: T;
 beforeEach(() => {
-  vi.useFakeTimers(); // Keeps scheduled drafts from starting.
   t = setup();
 });
-afterEach(() => vi.useRealTimers());
 
 test("the tool setup has no risky gaps", () => {
   expect(mcp.lint()).toEqual([]);
@@ -21,137 +19,82 @@ describe("the owner's key", () => {
     key = await makeKey(t);
   });
 
-  test("lists the seven tools", async () => {
+  test("lists the five tools", async () => {
     const { body } = await rpc(t, key, "tools/list");
     expect(body.result.tools.map((tool: { name: string }) => tool.name).sort()).toEqual([
-      "add_item", "add_photo", "delete_item", "list_items", "redraft_item", "set_visibility", "update_item",
+      "add_item", "delete_item", "list_items", "set_visibility", "update_item",
     ]);
   });
 
-  test("add_photo makes a link and stores only its hash", async () => {
-    const { data } = await callTool(t, key, "add_photo", { note: "my lamp", spot: "desk" });
-    const token = data.phoneUrl.split("#add=")[1];
-    expect(data.phoneUrl).toBe(`${SITE}/#add=${token}`);
-    expect(data.curl).toContain(`${SITE}/photo`);
-    expect(data.curl).toContain(token);
-    expect(token).toMatch(/^[0-9a-f]{64}$/);
-    const links = await t.run((ctx) => ctx.db.query("photoLinks").collect());
-    expect(links).toMatchObject([{ note: "my lamp", spot: "desk" }]);
-    expect(Math.abs(links[0].expiresAt - Date.now() - 15 * 60_000)).toBeLessThan(1000);
-    expect(JSON.stringify(links)).not.toContain(token);
+  test("adds a private draft, publishes, hides and deletes it", async () => {
+    const { data } = await callTool(t, key, "add_item", thing);
+    const { parts, ...text } = thing;
+    expect(data).toEqual({ id: data.id, ...text, status: "draft" });
+    const { id } = data;
+    expect((await callTool(t, key, "set_visibility", { id, public: true })).data.status).toBe("public");
+    expect((await callTool(t, key, "set_visibility", { id, public: false })).data.status).toBe("draft");
+    expect((await callTool(t, key, "delete_item", { id })).data).toEqual({ deleted: thing.name });
+    expect((await callTool(t, key, "delete_item", { id })).text).toContain("No item with id");
   });
 
-  test("add_item saves a private draft, and refuses a bad model with a reason", async () => {
-    const { data } = await callTool(t, key, "add_item", thing);
-    expect(data).toMatchObject({ name: thing.name, status: "draft", partCount: 1, leftOut: [], error: null });
+  test("refuses a bad model with a reason", async () => {
     const bad = await callTool(t, key, "add_item", { ...thing, parts: [{ ...box, color: "red" }] });
     expect(bad).toMatchObject({ isError: true });
     expect(bad.text).toContain('"color" must look like');
-    expect(await t.run((ctx) => ctx.db.query("items").collect())).toHaveLength(1);
+    expect((await tables(t)).items).toEqual([]);
   });
 
-  test("list_items shows drafts, newest first, and filters by status", async () => {
-    const draft = await insertItem(t, { leftOut: ["a street name"] });
-    const live = await insertItem(t, { status: "public" });
-    const all = await callTool(t, key, "list_items");
-    expect(all.data.items.map((i: { id: string }) => i.id)).toEqual([live, draft]);
-    const drafts = await callTool(t, key, "list_items", { status: "draft" });
-    expect(drafts.data.items).toMatchObject([{ id: draft, leftOut: ["a street name"] }]);
+  test("lists drafts, newest first, and filters by status", async () => {
+    const draft = await insertItem(t);
+    const live = await insertItem(t, true);
+    const ids = async (args?: object) => (await callTool(t, key, "list_items", args)).data.items.map((i: { id: string }) => i.id);
+    expect(await ids()).toEqual([live, draft]);
+    expect(await ids({ status: "draft" })).toEqual([draft]);
   });
 
-  test("update_item changes only what was sent, and rescues a failed draft", async () => {
-    const id = await insertItem(t, { status: "failed", parts: [], error: "No." });
-    await callTool(t, key, "update_item", { id, name: "Lamp" });
-    expect(await getItem(t, id)).toMatchObject({ name: "Lamp", summary: thing.summary, status: "failed" });
-    const { data } = await callTool(t, key, "update_item", { id, parts: [box] });
-    expect(data).toMatchObject({ status: "draft", error: null, partCount: 1 });
-  });
-
-  test("update_item is refused while drafting, and remembers a chosen spot", async () => {
-    const drafting = await insertItem(t, { status: "drafting" });
-    const before = await getItem(t, drafting);
-    expect((await callTool(t, key, "update_item", { id: drafting, name: "Lamp" })).text).toContain("still being drafted");
-    expect(await getItem(t, drafting)).toEqual(before);
+  test("changes text and model in one call", async () => {
     const id = await insertItem(t);
-    await callTool(t, key, "update_item", { id, spot: "closet" });
-    expect(await getItem(t, id)).toMatchObject({ spot: "closet", chosenSpot: "closet" });
-  });
-
-  test("set_visibility publishes and keeps the photo", async () => {
-    const id = await insertItem(t, { photo: await storePhoto(t) });
-    expect((await callTool(t, key, "set_visibility", { id, public: true })).data.status).toBe("public");
-    expect(await countPhotos(t)).toBe(1);
-    expect((await callTool(t, key, "set_visibility", { id, public: false })).data.status).toBe("draft");
-  });
-
-  test("redraft_item needs the photo, and runs once at a time", async () => {
-    const bare = await insertItem(t);
-    expect((await callTool(t, key, "redraft_item", { id: bare })).text).toContain("has no photo");
-    const live = await insertItem(t, { photo: await storePhoto(t), status: "public" });
-    expect((await callTool(t, key, "redraft_item", { id: live })).text).toContain("off the site first");
-    const id = await insertItem(t, { photo: await storePhoto(t), status: "failed", error: "No." });
-    const { data } = await callTool(t, key, "redraft_item", { id, note: "it is taller" });
-    expect(data).toMatchObject({ status: "drafting", error: null });
-    expect(await getItem(t, id)).toMatchObject({ note: "it is taller" });
-    expect((await callTool(t, key, "redraft_item", { id })).text).toContain("already being drafted");
-    expect(await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).toHaveLength(2); // The draft and its time limit.
-  });
-
-  test("delete_item deletes the item and its photo", async () => {
-    const id = await insertItem(t, { photo: await storePhoto(t) });
-    expect((await callTool(t, key, "delete_item", { id })).data).toEqual({ deleted: thing.name });
-    expect(await getItem(t, id)).toBeNull();
-    expect(await countPhotos(t)).toBe(0);
-    expect((await callTool(t, key, "delete_item", { id })).text).toContain("No item with id");
+    const { data } = await callTool(t, key, "update_item", { id, name: "Lamp", parts: [box, box] });
+    expect(data).toMatchObject({ name: "Lamp", summary: thing.summary });
+    expect((await tables(t)).models[0].parts).toHaveLength(2);
   });
 });
 
 describe("everyone else", () => {
   const argsFor = (id: string): Record<string, object> => ({
-    add_photo: {},
     add_item: thing,
     list_items: {},
     update_item: { id, name: "Hacked" },
     set_visibility: { id, public: true },
-    redraft_item: { id },
     delete_item: { id },
   });
   const tools = Object.keys(argsFor(""));
 
-  /** Everything a refused call could have changed. */
-  const snapshot = () =>
-    t.run(async (ctx) => ({
-      items: await ctx.db.query("items").collect(),
-      links: await ctx.db.query("photoLinks").collect(),
-      photos: await ctx.db.system.query("_storage").collect(),
-      jobs: await ctx.db.system.query("_scheduled_functions").collect(),
-    }));
-
   let id: string;
   beforeEach(async () => {
-    id = await insertItem(t, { photo: await storePhoto(t), leftOut: ["secret detail"] });
+    id = await insertItem(t);
   });
 
   test.each(tools)("%s refuses a wrong key and a missing key", async (name) => {
-    const before = await snapshot();
+    const before = await tables(t);
     for (const key of ["wrong", null]) expect((await callTool(t, key, name, argsFor(id)[name])).status).toBe(401);
-    expect(await snapshot()).toEqual(before);
+    expect(await tables(t)).toEqual(before);
   });
 
   test.each(tools)("%s refuses a key for another user", async (name) => {
     const key = await makeKey(t, "somebody");
-    const before = await snapshot();
+    const before = await tables(t);
     const result = await callTool(t, key, name, argsFor(id)[name]);
     expect(result).toMatchObject({ isError: true, text: "This key can't manage the items." });
     expect(result.data).toBeUndefined();
-    expect(await snapshot()).toEqual(before);
+    expect(await tables(t)).toEqual(before);
   });
 
   test.each(tools.filter((name) => name !== "list_items"))("%s refuses a read-only key", async (name) => {
     const key = await makeKey(t, "owner", ["items:read"]);
-    const before = await snapshot();
+    const before = await tables(t);
     expect((await callTool(t, key, name, argsFor(id)[name])).status).toBe(403);
-    expect(await snapshot()).toEqual(before);
+    expect(await tables(t)).toEqual(before);
   });
 
   test("a read-only key can list", async () => {
@@ -175,7 +118,6 @@ test("only POST reaches /mcp, and sign-in discovery finds nothing", async () => 
   for (const name of ["oauth-protected-resource", "oauth-protected-resource/mcp", "oauth-authorization-server"]) {
     const path = `/.well-known/${name}`;
     expect((await t.fetch(path)).status).toBe(404);
-    // An exact route, so the site's catch-all can't answer.
     expect(http.lookup(path, "GET")?.[2]).toBe(path);
   }
 });

@@ -9,9 +9,7 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json && tsc --noEmit -p convex",
     "test": "vitest run",
-    "deploy": "convex dev --once && static-hosting upload --build",
-    "samples": "node -e \"console.log(JSON.stringify({items:require('./samples/items.json')}))\" | xargs -0 convex run samples:add",
-    "samples:remove": "convex run samples:remove"
+    "deploy": "convex dev --once && static-hosting upload --build"
   },
   "dependencies": {
     "@convex-dev/mcp": "0.1.0",

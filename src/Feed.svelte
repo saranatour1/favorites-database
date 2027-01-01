@@ -8,7 +8,6 @@
   let { items, start, onmove, onclose, ondone }: { items: Item[]; start: string; onmove: (id: string) => void; onclose: () => void; ondone: () => void } = $props();
 
   const LOOPS = 40;
-  const KINDS: Record<string, string> = { tech: "technology", home: "for the home", other: "something else" };
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const list = untrack(() => items);
   const count = list.length;
@@ -206,7 +205,11 @@
     const [long, wide] = mesh.max.map((v, i) => Math.max(Math.round(v - mesh.min[i]), 1)).sort((a, b) => b - a);
     return `${long} x ${wide} cm`;
   };
-  const host = (link: string) => new URL(link).hostname.replace("www.", "");
+  const MAKERS: Record<string, string> = { asus: "ASUS", ikea: "IKEA", boox: "BOOX", gsmarena: "GSMArena", hydroflask: "Hydro Flask", gloriousgaming: "Glorious" };
+  const maker = (link: string) => {
+    const name = new URL(link).hostname.split(".").at(-2)!;
+    return MAKERS[name] ?? name[0].toUpperCase() + name.slice(1);
+  };
 </script>
 
 {#snippet caption(item: Item)}
@@ -252,8 +255,12 @@
                 {/if}
               </div>
               <div class="foot">
-                <span>{KINDS[item.category] ?? item.category}</span>
-                {#if item.link}<a href={item.link} target="_blank" rel="noopener noreferrer">{host(item.link)}</a>{/if}
+                <span>{item.category}</span>
+                {#if item.link}
+                  <a href={item.link} target="_blank" rel="noopener noreferrer" aria-label="{item.name} at {maker(item.link)}, opens in a new tab">
+                    {maker(item.link)} <span aria-hidden="true">↗</span>
+                  </a>
+                {/if}
               </div>
             </div>
           {/if}
@@ -331,16 +338,33 @@
     padding-bottom: 12px;
   }
   .foot {
-    min-height: 44px;
+    align-items: center;
+    min-height: 56px;
     padding-top: 12px;
   }
   .foot a {
-    margin: -12px 0;
-    padding: 12px 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 18px;
+    border: 1px solid rgb(239 230 218 / 0.4);
+    border-radius: 22px;
     color: #efe6da;
-    text-decoration: underline;
-    text-decoration-color: rgb(239 230 218 / 0.35);
-    text-underline-offset: 5px;
+    font-size: 14px;
+    transition:
+      color 160ms linear,
+      background 160ms linear;
+  }
+  .foot a:focus-visible {
+    outline: 2px solid #ffb53d;
+    outline-offset: 3px;
+  }
+  @media (hover: hover) {
+    .foot a:hover {
+      color: #050403;
+      background: #efe6da;
+    }
   }
   .card {
     position: relative;

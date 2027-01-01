@@ -36,7 +36,6 @@
     history.pushState({ feed: true }, "");
   }
 
-  /** Turns to the side of the room, and the rack, that an item is on. */
   function show(id: string) {
     const at = places.closet.findIndex((spots) => spots.some((spot) => spot.item._id === id));
     view = at < 0 ? "desk" : "closet";
@@ -109,7 +108,6 @@
     inset: max(26px, env(safe-area-inset-top)) 0 auto 0;
     pointer-events: none;
   }
-  /* The room's type makes way for the item's own. */
   .index {
     transition: opacity 260ms linear 240ms;
   }
@@ -152,7 +150,6 @@
       translate: 8px 0;
     }
   }
-  /* On a phone the names run on, and leave the room for the room. */
   @media (max-aspect-ratio: 1/1) {
     ul {
       display: flex;

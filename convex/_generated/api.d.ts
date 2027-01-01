@@ -8,16 +8,11 @@
  * @module
  */
 
-import type * as draft from "../draft.js";
 import type * as http from "../http.js";
-import type * as image from "../image.js";
 import type * as items from "../items.js";
 import type * as mcp from "../mcp.js";
 import type * as model from "../model.js";
-import type * as photos from "../photos.js";
 import type * as prompt from "../prompt.js";
-import type * as samples from "../samples.js";
-import type * as token from "../token.js";
 
 import type {
   ApiFromModules,
@@ -26,16 +21,11 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
-  draft: typeof draft;
   http: typeof http;
-  image: typeof image;
   items: typeof items;
   mcp: typeof mcp;
   model: typeof model;
-  photos: typeof photos;
   prompt: typeof prompt;
-  samples: typeof samples;
-  token: typeof token;
 }>;
 
 /**

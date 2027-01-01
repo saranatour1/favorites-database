@@ -1,4 +1,3 @@
-/** The design's curve, cubic-bezier(0.3, 0, 0.1, 1), for motion drawn in canvas. */
 export function ease(x: number) {
   if (x <= 0) return 0;
   if (x >= 1) return 1;

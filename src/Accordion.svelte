@@ -11,7 +11,6 @@
   const id = $props.id();
 </script>
 
-<!-- Put class="line" on what should slide in one after another, with --i. -->
 <div class="accordion">
   {#each rows as row (row.value)}
     <div class={["row", { open: open === row.value }]}>
@@ -34,7 +33,6 @@
 </div>
 
 <style>
-  /* --size is the type size. Every other measure follows from it. */
   .accordion {
     border-bottom: 1px solid var(--color-paper);
   }

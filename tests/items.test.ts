@@ -1,75 +1,72 @@
 import { expect, test } from "vitest";
 import { api, internal } from "../convex/_generated/api";
-import * as draft from "../convex/draft";
 import * as items from "../convex/items";
 import * as mcp from "../convex/mcp";
-import * as photos from "../convex/photos";
-import { countPhotos, getItem, insertItem, setup, storePhoto, thing } from "./helpers";
+import { box, insertItem, setup, tables, thing } from "./helpers";
 
-test("listPublic returns published items only, with exactly its public fields", async () => {
+test("the site gets public items only, with exactly their public fields", async () => {
   const t = setup();
-  const secrets = { note: "secret note", leftOut: ["secret detail"], error: "secret error", photo: await storePhoto(t) };
-  for (const status of ["draft", "drafting", "failed"] as const) await insertItem(t, { ...secrets, status });
-  // Even a published row that still holds private fields must not show them.
-  const id = await insertItem(t, { ...secrets, status: "public" });
-
+  await insertItem(t);
+  const id = await insertItem(t, true);
   const list = await t.query(api.items.listPublic);
   expect(list).toEqual([{ _id: id, ...thing }]);
-  expect(Object.keys(list[0]).sort()).toEqual(["_id", "category", "name", "parts", "spot", "summary"]);
+  await t.mutation(internal.items.setVisibility, { id, public: false });
+  expect(await t.query(api.items.listPublic)).toEqual([]);
 });
 
 test("listPublic is the only function that clients can call", () => {
-  const open = Object.entries({ ...items, ...photos, ...draft, ...mcp })
+  const open = Object.entries({ ...items, ...mcp })
     .filter(([, fn]) => (fn as { isPublic?: boolean } | undefined)?.isPublic)
     .map(([name]) => name);
   expect(open).toEqual(["listPublic"]);
 });
 
-test("publishing keeps the photo private, and unpublishing hides the item", async () => {
+test("items share one category row, and a new word makes a new one", async () => {
   const t = setup();
-  const photo = await storePhoto(t);
-  const id = await insertItem(t, { photo, error: "old" });
-  await t.mutation(internal.items.setVisibility, { id, public: true });
-  const item = await getItem(t, id);
-  expect(item).toMatchObject({ status: "public", photo });
-  expect(item).not.toHaveProperty("error");
-  expect(await countPhotos(t)).toBe(1);
-  expect(await t.query(api.items.listPublic)).toEqual([{ _id: id, ...thing }]);
-
-  // Doing it twice is fine.
-  await t.mutation(internal.items.setVisibility, { id, public: true });
-  await t.mutation(internal.items.setVisibility, { id, public: false });
-  expect(await t.query(api.items.listPublic)).toEqual([]);
-  expect(await countPhotos(t)).toBe(1);
+  for (const category of ["technology", " Technology ", "garden"]) await t.mutation(internal.items.add, { ...thing, category });
+  const { items, categories } = await tables(t);
+  expect(categories.map(({ name }) => name)).toEqual(["technology", "garden"]);
+  expect(items.map(({ categoryId }) => categoryId)).toEqual([categories[0]._id, categories[0]._id, categories[1]._id]);
 });
 
-test("taking an item off the site changes public items only", async () => {
+test("an item has one model, which changes and goes with it", async () => {
   const t = setup();
-  for (const status of ["drafting", "draft", "failed"] as const) {
-    const id = await insertItem(t, { status, error: "old" });
-    const before = await getItem(t, id);
-    await t.mutation(internal.items.setVisibility, { id, public: false });
-    expect(await getItem(t, id)).toEqual(before);
-  }
+  const id = await insertItem(t);
+  const keep = await insertItem(t);
+  await t.mutation(internal.items.update, { id, name: "Lamp", parts: [box, box] });
+  const { items, models } = await tables(t);
+  expect(items[0].name).toBe("Lamp");
+  expect(models.map(({ itemId, parts }) => [itemId, parts.length])).toEqual([[id, 2], [keep, 1]]);
+  await t.mutation(internal.items.remove, { id });
+  const left = await tables(t);
+  expect(left.items.map(({ _id }) => _id)).toEqual([keep]);
+  expect(left.models.map(({ itemId }) => itemId)).toEqual([keep]);
 });
 
-test("publishing stops at 200 items", async () => {
+test("a refused change saves nothing", async () => {
   const t = setup();
-  for (let i = 0; i < 199; i++) await insertItem(t, { status: "public" });
-  const last = await insertItem(t);
-  const extra = await insertItem(t);
-  await t.mutation(internal.items.setVisibility, { id: last, public: true });
-  await expect(t.mutation(internal.items.setVisibility, { id: extra, public: true })).rejects.toThrow("at most 200");
+  const id = await insertItem(t);
+  const before = await tables(t);
+  const bad = { name: "Lamp", category: "garden", parts: [{ ...box, color: "red" }] };
+  await expect(t.mutation(internal.items.update, { id, ...bad })).rejects.toThrow('"color"');
+  await expect(t.mutation(internal.items.add, { ...thing, ...bad })).rejects.toThrow('"color"');
+  expect(await tables(t)).toEqual(before);
+});
+
+test("null clears the link and the place", async () => {
+  const t = setup();
+  const id = await insertItem(t);
+  const extra = { link: "https://example.com/lamp", stand: { x: 10, z: 20, turn: 0 } };
+  expect(await t.mutation(internal.items.update, { id, ...extra })).toMatchObject(extra);
+  const cleared = await t.mutation(internal.items.update, { id, link: null, stand: null });
+  expect(cleared).not.toHaveProperty("link");
+  expect(cleared).not.toHaveProperty("stand");
+});
+
+test("the site shows at most 200 items", async () => {
+  const t = setup();
+  const ids = [];
+  for (let i = 0; i < 201; i++) ids.push(await insertItem(t, i < 200));
+  await expect(t.mutation(internal.items.setVisibility, { id: ids[200], public: true })).rejects.toThrow("at most 200");
   expect(await t.query(api.items.listPublic)).toHaveLength(200);
-});
-
-test("a refused publish keeps the photo and stays private", async () => {
-  const t = setup();
-  const photo = await storePhoto(t);
-  const drafting = await insertItem(t, { photo, status: "drafting" });
-  const empty = await insertItem(t, { photo, status: "failed", parts: [] });
-  await expect(t.mutation(internal.items.setVisibility, { id: drafting, public: true })).rejects.toThrow("still being drafted");
-  await expect(t.mutation(internal.items.setVisibility, { id: empty, public: true })).rejects.toThrow("got 0");
-  expect(await countPhotos(t)).toBe(1);
-  expect(await t.query(api.items.listPublic)).toEqual([]);
 });

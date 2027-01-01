@@ -1,5 +1,5 @@
 import { mount } from "svelte";
 import "./app.css";
-import App from "./App.svelte";
+import Showcase from "./Showcase.svelte";
 
-mount(App, { target: document.getElementById("app")! });
+mount(Showcase, { target: document.getElementById("app")! });

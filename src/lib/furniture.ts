@@ -11,7 +11,6 @@ const box = (x: number, y: number, z: number, w: number, h: number, d: number, c
   ...more,
 });
 
-/** A corner desk from above, in centimetres: deeper on the right. */
 function desktop() {
   const points: number[][] = [];
   const corner = (x: number, z: number, from: number, r = 4) => {
@@ -41,7 +40,6 @@ const desk: Part[] = [
   box(12, 3, 36, 8, 68, 8, LEG),
   box(140, 3, 48, 8, 68, 8, LEG),
 ];
-/** The black leather mat under the keyboard. */
 const mat = [box(DESK.mat.x, DESK.height, DESK.mat.z, DESK.mat.width, DESK.mat.height, DESK.mat.depth, "#1f1d1e", { finish: "leather", round: 0.06 })];
 
 const [TEAL, DEEP, INSIDE] = ["#2b5158", "#274a51", "#2c4d52"];
@@ -57,7 +55,6 @@ const closet: Part[] = [
   ...CUBBIES.map((y) => box(railWidth, y - 2.5, 1, width - railWidth - 3, 2.5, depth - 7, DEEP)),
   { shape: "cylinder", at: [3 + (railWidth - 3) / 2, railY, 30], size: [2, railWidth - 3, 2], rot: [0, 0, 90], color: "#c9973a", finish: "metal" },
 ];
-/** A door, from its hinge. `way` is 1 for the left one and -1 for the right. */
 const door = (way: 1 | -1): Part[] => {
   const wide = width / 2 - 0.3;
   const flip = (x: number, w: number) => (way === 1 ? x : -x - w);
@@ -69,7 +66,6 @@ const door = (way: 1 | -1): Part[] => {
   ];
 };
 
-/** Everything in the room that isn't one of the things. `open` goes from 0 to 1. */
 export function furniture(open: number): Thing[] {
   const hinge = open * 2.05;
   const from = ([x, y, z]: Vec): Vec => [CLOSET.at[0] + x, CLOSET.at[1] + y, CLOSET.at[2] + z];

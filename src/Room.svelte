@@ -18,7 +18,6 @@
     desk: Spot[];
     closet: Spot[];
     view: View;
-    /** The item the camera has gone to, while its card is open. */
     near: string | null;
     onpick: (id: string) => void;
     children: Snippet;
@@ -36,7 +35,6 @@
   const corners = (at: Vec, [w, h, d]: number[], low = 0) =>
     [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [at[0] + (i & 1 ? w : 0), at[1] + (i & 2 ? h : low), at[2] + (i & 4 ? d : 0)]);
 
-  /** Where the camera stands for each view. The type keeps the top left to itself. */
   const views = $derived.by((): Record<View, Camera> => {
     const aspect = width / height;
     const tall = aspect < 1;
@@ -63,7 +61,6 @@
   };
   const BOTH: Look = { studio: false, centre: [90, 90, 44], radius: 300 };
 
-  /** The camera right up to an item, for when its card opens. */
   function upTo(id: string, from: Camera): Camera {
     const spot = spots.find(({ item }) => item._id === id);
     if (!spot) return from;
@@ -83,12 +80,11 @@
   });
   const smooth = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
 
-  // The one loop behind it all. It stops as soon as the picture is done.
   let frame = 0;
   let trip: { from: Camera; to: Camera; open: [number, number]; began: number; ms: number } | null = null;
   let camera: Camera | null = null;
   let open = 0;
-  let shown = false; // whether the worked-out light is on screen
+  let shown = false;
   const wake = () => (frame ||= requestAnimationFrame(paint));
 
   function paint(now: number) {
@@ -104,9 +100,8 @@
       compose();
       return void wake();
     }
-    if (near || !scene.canRefine) return; // The card has the graphics card to itself.
+    if (near || !scene.canRefine) return;
     const done = scene.refine(stuff(), camera, LOOKS[view], ["back", "front"], 3);
-    // Sooner than that, the first few directions of light would show.
     if (done === 1 || (done > 0.4 && Math.round(done * 72) % 9 < 3)) {
       shown = true;
       compose();
@@ -114,14 +109,12 @@
     if (done < 1) wake();
   }
 
-  /** What there is to draw. Nothing behind shut doors. */
   function stuff() {
     const room = furniture(open);
     const inside = trip || open > 0 ? closet : [];
     return [...room, ...[...desk, ...inside].map(({ thing }) => thing)];
   }
 
-  /** The wall, then the page's type, then the furniture in front of it. */
   function compose() {
     if (!scene || !camera) return;
     const things = stuff();
@@ -150,7 +143,7 @@
       try {
         scene!.copyPage(page!);
       } catch {
-        return (canvas as DrawableCanvas).requestPaint(); // Not laid out yet.
+        return (canvas as DrawableCanvas).requestPaint();
       }
       const scale = density();
       (canvas as DrawableCanvas).updateElementGeometry?.(page!, { canvasTransform: new DOMMatrix([scale, 0, 0, scale, 0, 0]) });
@@ -164,7 +157,6 @@
     };
   }
 
-  // A new size, or new things.
   $effect(() => {
     if (!scene || !spots.length) return;
     const scale = density();
@@ -184,7 +176,6 @@
     });
   });
 
-  // One move of the camera, to the other side of the room or up to an item and back.
   $effect(() => {
     const [side, id] = [view, near];
     untrack(() => {
@@ -199,13 +190,11 @@
   });
 
   const here = $derived(view === "desk" ? desk : closet);
-  /** Where each thing is on screen, in parts of the whole. */
   const boxes = $derived(
     scene ? here.map(({ item, thing }) => ({ item, box: outline(bounds(scene!.load(thing.id, thing.parts), thing), views[view], width / height) })) : [],
   );
   const label = $derived(boxes.find(({ item }) => item._id === hovered));
 
-  /** The thing under the pointer, or a small one right beside it. */
   function under(event: PointerEvent | MouseEvent) {
     if (trip || near || (event.target as Element).closest("button, a")) return null;
     const [x, y] = [event.clientX / width, event.clientY / height];
@@ -245,7 +234,6 @@
   </div>
 {/snippet}
 
-<!-- The pointer finds the things themselves. The keyboard and screen readers have a button for each. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div
   class={["stage", { over: hovered }]}
@@ -258,7 +246,6 @@
   {#if failed}
     <div class="page">{@render overlay()}</div>
   {:else if canDrawHtml}
-    <!-- HTML-in-Canvas: the type is real HTML, printed on the wall behind the furniture. -->
     <canvas {@attach start} {...{ content: "drawable" }}>
       <div class="page" bind:this={page} {...{ drawable: "" }}>{@render overlay()}</div>
     </canvas>

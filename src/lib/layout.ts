@@ -6,14 +6,11 @@ import type { Thing, Vec } from "./scene";
 
 export type Item = Omit<FunctionReturnType<typeof api.items.listPublic>[number], "_id"> & { _id: string };
 
-/** What gets drawn: clothes in the closet keep their hanger. */
-export const hangs = (item: Item) => item.category === "clothes" && item.spot === "closet";
+const hangs = (item: Item) => item.category === "clothes" && item.spot === "closet";
 export const drawn = (item: Item) => (hangs(item) ? onHanger(item.parts) : item.parts);
 
-/** An item and its place in the room. */
 export type Spot = { item: Item; thing: Thing };
 
-/** Furniture in centimetres. `at` is its left back corner on the floor of the room. */
 export const DESK = {
   at: [-157, 0, 2] as Vec,
   width: 160,
@@ -25,19 +22,15 @@ export const CLOSET = { at: [200, 0, 2] as Vec, width: 132, depth: 58, height: 2
 export const CUBBIES = [140, 104, 68, 32];
 
 const DEGREE = Math.PI / 180;
-/** In the closet, a little turned. Clothes hang nearly sideways. */
 const [FRONT, HANGING] = [0.42, 0.95];
 
-/** Puts an item at a spot on a piece of furniture. */
 function put(item: Item, on: { at: Vec }, [x, y, z]: Vec, yaw: number, scale = 1): Spot {
   const seed = [...item.name].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 997, 7) / 100;
   const at: Vec = [on.at[0] + x, on.at[1] + y, on.at[2] + z];
-  // The key changes with the parts, so an edited item is drawn anew.
   const id = `${item._id} ${item.parts.length} ${JSON.stringify(item.parts).length}`;
   return { item, thing: { id, parts: () => drawn(item), at, yaw, scale, seed } };
 }
 
-/** How far an item reaches from its own middle, along each axis. */
 function spread(item: Item) {
   const [min, max] = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
   for (const { at, size, rot = [0, 0, 0] } of item.parts) {
@@ -53,17 +46,14 @@ function spread(item: Item) {
   return max.map((v, axis) => v - min[axis]);
 }
 
-/** Rough width and height on screen, before the exact picture is drawn. */
 function size(item: Item, yaw: number) {
   const [wide, tall, deep] = spread(item);
   return { w: wide * Math.cos(yaw) + deep * Math.sin(yaw) * 0.7, h: tall };
 }
 
-/** Shrinks things that are too big, and enlarges tiny ones so they can be tapped. */
 const fit = ({ w, h }: { w: number; h: number }, maxW: number, maxH: number) =>
   Math.min(maxW / w, maxH / h, Math.max(1, 11 / Math.max(w, h)));
 
-/** Stands items side by side with even gaps. Returns what didn't fit. */
 function row(items: Item[], space: { x: number; width: number; maxW: number; maxH: number; y: number; z: number; most: number; apart?: number }, out: Spot[]) {
   const { apart = 4 } = space;
   const taken: { item: Item; w: number; scale: number }[] = [];
@@ -87,10 +77,8 @@ function row(items: Item[], space: { x: number; width: number; maxW: number; max
   return rest;
 }
 
-/** How far the desk reaches at x. It's deeper on the right. */
 const front = (x: number) => 80 + 30 * Math.min(Math.max((x - 84) / 40, 0), 1);
 
-/** Puts things on the desk: first those with a place of their own, then the rest where there's room. */
 function settle(items: Item[], out: Spot[]) {
   const taken: { x: number; z: number; w: number; d: number }[] = [];
   const { mat } = DESK;
@@ -100,13 +88,12 @@ function settle(items: Item[], out: Spot[]) {
     out.push(put(item, DESK, [x, DESK.height + (onMat ? mat.height : 0), z], turn * DEGREE, scale));
   };
   for (const item of items.filter(({ stand }) => stand)) {
-    const [x, z, turn] = item.stand!;
+    const { x, z, turn } = item.stand!;
     const [wide, , deep] = spread(item);
     const [s, c] = [Math.abs(Math.sin(turn * DEGREE)), Math.abs(Math.cos(turn * DEGREE))];
     settled(item, x, z, turn, wide * c + deep * s, wide * s + deep * c);
   }
   const rest: Item[] = [];
-  // Tall things first, as they belong at the back.
   const loose = items.filter(({ stand }) => !stand).map((item) => ({ item, size: spread(item) }));
   for (const { item, size } of loose.sort((a, b) => b.size[1] - a.size[1])) {
     const scale = Math.min(1, 62 / size[0], 66 / size[1], 60 / size[2]);
@@ -129,13 +116,11 @@ function settle(items: Item[], out: Spot[]) {
 
 export function arrange(items: Item[]): { desk: Spot[]; closet: Spot[][] } {
   const desk: Spot[] = [];
-  // What doesn't fit on the desk goes in the closet.
   const left = settle(items.filter((item) => item.spot === "desk"), desk);
 
   let clothes = items.filter((item) => item.spot === "closet" && item.category === "clothes");
   let shoes = items.filter((item) => item.spot === "closet" && item.category === "shoes");
   let others = [...items.filter((item) => item.spot === "closet" && item.category !== "clothes" && item.category !== "shoes"), ...left];
-  // What's too tall for a cubby stands on the floor, under the clothes.
   const big = (item: Item) => size(item, FRONT).h > 30;
   shoes = [...others.filter(big), ...shoes];
   others = others.filter((item) => !big(item));
