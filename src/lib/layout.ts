@@ -104,6 +104,10 @@ export function arrange(items: Item[]): { desk: Spot[]; closet: ClosetPage[] } {
   let clothes = items.filter((item) => item.spot === "closet" && item.category === "clothes");
   let shoes = items.filter((item) => item.spot === "closet" && item.category === "shoes");
   let others = [...items.filter((item) => item.spot === "closet" && item.category !== "clothes" && item.category !== "shoes"), ...left];
+  // What's too tall for a cubby stands on the floor, under the clothes.
+  const big = (item: Item) => size(item, FRONT).h > 30;
+  shoes = [...others.filter(big), ...shoes];
+  others = others.filter((item) => !big(item));
   const closet: ClosetPage[] = [];
   do {
     const page: Spot[] = [];
@@ -121,7 +125,7 @@ export function arrange(items: Item[]): { desk: Spot[]; closet: ClosetPage[] } {
         pose: HANGING,
       });
     });
-    shoes = row(shoes, { x: 3, width: CLOSET.railWidth - 6, maxW: 34, maxH: 24, y: CLOSET.floorY, z: 40, most: 3 }, page);
+    shoes = row(shoes, { x: 3, width: CLOSET.railWidth - 6, maxW: 40, maxH: 46, y: CLOSET.floorY, z: 40, most: 3, apart: 1 }, page);
     for (const y of CUBBIES) {
       const queue = others.length ? others : shoes;
       const rest = row(queue, { x: CLOSET.railWidth + 2, width: CLOSET.width - CLOSET.railWidth - 4, maxW: 38, maxH: 27, y, z: 34, most: 2 }, page);
