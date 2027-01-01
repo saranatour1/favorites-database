@@ -50,7 +50,8 @@ const fit = ({ w, h }: { w: number; h: number }, maxW: number, maxH: number) =>
   Math.min(maxW / w, maxH / h, Math.max(1, 11 / Math.max(w, h)));
 
 /** Stands items side by side with even gaps. Returns what didn't fit. */
-function row(items: Item[], space: { x: number; width: number; maxW: number; maxH: number; y: number; z: number; most: number }, out: Spot[]) {
+function row(items: Item[], space: { x: number; width: number; maxW: number; maxH: number; y: number; z: number; most: number; apart?: number }, out: Spot[]) {
+  const { apart = 4 } = space;
   const taken: { item: Item; w: number; scale: number }[] = [];
   const rest: Item[] = [];
   let used = 0;
@@ -58,16 +59,16 @@ function row(items: Item[], space: { x: number; width: number; maxW: number; max
     const box = size(item, FRONT);
     const scale = fit(box, space.maxW, space.maxH);
     const w = box.w * scale;
-    if (taken.length < space.most && used + w + 4 <= space.width) {
+    if (taken.length < space.most && used + w + apart <= space.width) {
       taken.push({ item, w, scale });
-      used += w + 4;
+      used += w + apart;
     } else rest.push(item);
   }
   const gap = (space.width - used) / (taken.length + 1);
   let x = space.x + gap;
   for (const { item, w, scale } of taken) {
-    out.push({ item, x: x + 2 + w / 2, y: space.y, z: space.z, scale, pose: FRONT });
-    x += w + 4 + gap;
+    out.push({ item, x: x + apart / 2 + w / 2, y: space.y, z: space.z, scale, pose: FRONT });
+    x += w + apart + gap;
   }
   return rest;
 }
@@ -87,7 +88,7 @@ export function arrange(items: Item[]): { desk: Spot[]; closet: ClosetPage[] } {
   const pick = (low: number, high: number) => onDesk.filter(({ h }) => h > low && h <= high);
   const just = (list: typeof onDesk) => list.map(({ item }) => item);
   // Tall things stand at the back, then what stands up, then what lies flat on the mat.
-  let left = row(just(pick(20, Infinity)), { x: -2, width: DESK.width - 4, maxW: 62, maxH: 66, y: 0, z: 20, most: 4 }, desk);
+  let left = row(just(pick(20, Infinity)), { x: -3, width: DESK.width + 6, maxW: 62, maxH: 66, y: 0, z: 20, most: 4, apart: 1 }, desk);
   const upright = just(pick(5.5, 20).sort((a, b) => a.w - b.w));
   left = [...left, ...row(upright, { x: 12, width: DESK.width - 20, maxW: 46, maxH: 21, y: 0, z: 45, most: 8 }, desk)];
   const flat = pick(0, 5.5).sort((a, b) => b.w * b.h - a.w * a.h);
@@ -96,7 +97,7 @@ export function arrange(items: Item[]): { desk: Spot[]; closet: ClosetPage[] } {
   const near = just(flat.filter((thing) => thing !== aside));
   const more = row(middle(near.slice(0, 5)), { x: 6, width: DESK.width - 14, maxW: 46, maxH: 21, y: 0, z: 66, most: 5 }, desk);
   const corner = [...(aside ? [aside.item] : []), ...near.slice(5), ...more];
-  left = [...left, ...row(corner, { x: 104, width: 54, maxW: 46, maxH: 21, y: 0, z: 93, most: 3 }, desk)];
+  left = [...left, ...row(corner, { x: 104, width: 54, maxW: 46, maxH: 21, y: 0, z: 93, most: 3, apart: 1 }, desk)];
   left = row(left, { x: 4, width: DESK.shelfWidth - 8, maxW: 30, maxH: 24, y: DESK.shelfY - DESK.height, z: 12, most: 5 }, desk);
   for (const spot of desk) spot.pose = { ...atDesk(spot.x), pitch: size(spot.item, FRONT).h > 5.5 ? 0.24 : 0.36 };
 
