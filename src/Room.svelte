@@ -1,25 +1,32 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import ItemButton from "./ItemButton.svelte";
-  import { arrange, CLOSET, CUBBIES, DESK, type Item } from "./lib/layout";
+  import { CLOSET, CUBBIES, DESK, type ClosetPage, type Spot } from "./lib/layout";
 
-  export type View = "room" | "desk" | "closet";
+  export type View = "desk" | "closet";
   let {
-    items,
+    desk,
+    rack,
     view,
-    page,
-    go,
+    lifted,
     onpick,
+    children,
   }: {
-    items: Item[];
+    desk: Spot[];
+    rack: ClosetPage;
     view: View;
-    page: number;
-    go: (view: View) => void;
-    onpick: (item: Item, from: HTMLElement) => void;
+    lifted: string | null;
+    onpick: (id: string) => void;
+    children: Snippet;
   } = $props();
 
-  const places = $derived(arrange(items));
-  const rack = $derived(places.closet[page % places.closet.length]);
   const open = $derived(view === "closet");
+
+  // One centimetre, in pixels. Everything in the room is sized from it.
+  let [width, height] = $state([innerWidth, innerHeight]);
+  const unit = $derived(Math.min(width / (width > height ? 330 : 312), height / 262));
+  // Pictures are as sharp as the closest the camera gets to them in the room.
+  const sharp = $derived(Math.ceil(unit * 2.5 * Math.min(devicePixelRatio, 2)));
 </script>
 
 <!-- Pure CSS 3D. The browser composites it, so nothing here runs per frame. -->
@@ -29,36 +36,47 @@
   </div>
 {/snippet}
 
-<div class="stage" data-view={view}>
+<div class="stage" data-view={view} style:--px="{unit}px" bind:clientWidth={width} bind:clientHeight={height}>
   <!-- Separate layers with one shared camera, so the browser sorts each
        piece of furniture by itself instead of slicing it along the others. -->
   <div class="layer"><div class="world">
     <div class="wall"></div>
+    <div class="sun"></div>
     <div class="floor"></div>
   </div></div>
 
+  <div class="shade"></div>
+
+  <!-- The type sits on the wall, so the furniture passes in front of it. -->
+  {@render children()}
+
   <div class="layer"><div class="world">
-    <section class="desk" aria-label="Desk" style="--fw:{DESK.width};--fh:{DESK.height + 90}">
-      <div class="floor-shade"></div>
-      {@render block("birch leg", 4, 0, 4, 5, DESK.height - 4, 5)}
-      {@render block("birch leg", DESK.width - 9, 0, 4, 5, DESK.height - 4, 5)}
-      {@render block("birch leg", 4, 0, DESK.depth - 9, 5, DESK.height - 4, 5)}
-      {@render block("birch leg", DESK.width - 9, 0, DESK.depth - 9, 5, DESK.height - 4, 5)}
-      {@render block("birch drawer", 46, DESK.height - 15, 6, 58, 12, DESK.depth - 10)}
-      {@render block("birch", 0, DESK.height - 4, 0, DESK.width, 4, DESK.depth)}
-      {@render block("birch shelf", 0, DESK.shelfY - 3, 0, DESK.shelfWidth, 3, DESK.shelfDepth)}
-      {#if view !== "desk"}
-        <button class="hit" aria-label="Look at the desk" onclick={() => go("desk")}></button>
+    <div class="desk" style="--fw:{DESK.width};--fh:{DESK.height + 90}">
+      <!-- It runs on past both sides of the screen. -->
+      <div class="top-board"></div>
+    </div>
+  </div></div>
+  <div class="layer"><div class="world">
+    <div class="desk" style="--fw:{DESK.width};--fh:{DESK.height + 90}">
+      <div class="front-board"></div>
+      {#if desk.some((spot) => spot.y > 0)}
+        {@render block("walnut", 0, DESK.shelfY - 3, 0, DESK.shelfWidth, 3, DESK.shelfDepth)}
       {/if}
+    </div>
+  </div></div>
+
+  <!-- On a layer of their own, so their shadows lie on the desk, not in it. -->
+  <div class="layer near"><div class="world">
+    <section class="desk" aria-label="On the desk" style="--fw:{DESK.width};--fh:{DESK.height + 90}">
       <div class="things" inert={view !== "desk"} style="bottom:calc({DESK.height} * var(--u));height:calc(90 * var(--u))">
-        {#each places.desk as spot (spot.item._id)}
-          <ItemButton {spot} {onpick} />
+        {#each desk as spot (spot.item._id)}
+          <ItemButton {spot} {sharp} {onpick} lifted={lifted === spot.item._id} />
         {/each}
       </div>
     </section>
   </div></div>
 
-  <div class="layer"><div class="world">
+  <div class="layer near"><div class="world">
     <section class={["closet", { open }]} aria-label="Closet" style="--fw:{CLOSET.width};--fh:{CLOSET.height}">
       <div class="floor-shade"></div>
       <div class="inside back"></div>
@@ -75,37 +93,44 @@
       {/each}
       <div class="rail"></div>
       <div class="things" inert={!open}>
-        {#key page}
-          {#each rack as spot (spot.item._id)}
-            <ItemButton {spot} {onpick} />
-          {/each}
-        {/key}
+        {#each rack as spot (spot.item._id)}
+          <ItemButton {spot} {sharp} {onpick} lifted={lifted === spot.item._id} />
+        {/each}
       </div>
       <div class="door door-left"><i></i><b></b><u></u></div>
       <div class="door door-right"><i></i><b></b><u></u></div>
-      {#if !open}
-        <button class="hit" aria-label="Open the closet" onclick={() => go("closet")}></button>
-      {/if}
     </section>
   </div></div>
 </div>
 
 <style>
   .stage {
-    /* One centimetre. Everything in the room is sized from it. */
-    --u: min(calc(100vw / 330), calc(100dvh / 262));
-    --lens: calc(620 * var(--u));
     position: absolute;
     inset: 0;
     overflow: hidden;
-    background: #8c5a48;
+    transform-origin: 0 0;
+    background: #3a170d;
+  }
+  /* The corners fall into shade, as in a photograph. The type stays clear of it. */
+  .shade {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(ellipse 75% 85% at 62% 50%, transparent 40%, rgb(20 4 0 / 0.55));
   }
   .layer {
     position: absolute;
     inset: 0;
-    perspective: var(--lens);
+    /* The browser draws a layer before it is magnified, so what the camera comes
+       close to is laid out --k times larger, and stands as much further away. */
+    --k: 1;
+    --u: calc(var(--px) * var(--k));
+    perspective: calc(620 * var(--px));
     perspective-origin: 50% 42%;
     pointer-events: none;
+  }
+  .near {
+    --k: 2.5;
   }
   .layer :global(button) {
     pointer-events: auto;
@@ -120,47 +145,37 @@
   }
   .world {
     left: 50%;
-    top: 50%;
-    transform: translateZ(calc(var(--in) * var(--u))) rotateX(var(--tip)) rotateY(var(--turn))
-      translate3d(calc(var(--cx) * -1 * var(--u)), calc(var(--cy) * var(--u)), calc(var(--cz) * -1 * var(--u)));
-    transition: transform 1s cubic-bezier(0.6, 0.02, 0.2, 1);
-    --in: 0;
-    --tip: -7deg;
-    --turn: -6deg;
-    --cx: 0;
-    --cy: 104;
-    --cz: 30;
+    top: calc(42% + 8% * var(--k));
+    transform: translateZ(calc((var(--in) - 620 + 620 / var(--k)) * var(--u))) rotateX(var(--tip)) rotateY(var(--turn))
+      translate3d(calc(var(--cx) * -1 * var(--u)), calc(var(--cy) * var(--u)), calc(-30 * var(--u)));
+    transition: transform 1.2s cubic-bezier(0.5, 0, 0.1, 1);
   }
   [data-view="desk"] .world {
-    --in: 235;
+    --in: 330;
     --tip: -12deg;
-    --turn: 3deg;
-    --cx: -82;
+    --turn: 4deg;
+    --cx: -108;
     --cy: 106;
-    --cz: 30;
   }
   [data-view="closet"] .world {
-    --in: 45;
+    --in: 60;
     --tip: -4deg;
-    --turn: -3deg;
-    --cx: 86;
-    --cy: 97;
-    --cz: 30;
+    --turn: 5deg;
+    --cx: 222;
+    --cy: 105;
   }
   @media (max-aspect-ratio: 1/1) {
-    .stage {
-      --u: min(calc(100vw / 312), calc(100dvh / 262));
-    }
-    .world {
-      --turn: -4deg;
-      --cz: 50;
-    }
     [data-view="desk"] .world {
-      --in: 265;
-      --cy: 100;
+      --in: 285;
+      --turn: 2deg;
+      --cx: -82;
+      --cy: 156;
     }
     [data-view="closet"] .world {
-      --in: 300;
+      --in: 285;
+      --turn: 3deg;
+      --cx: 266;
+      --cy: 150;
     }
   }
 
@@ -171,9 +186,24 @@
     width: calc(1800 * var(--u));
     height: calc(700 * var(--u));
     background:
-      linear-gradient(to top, #c98d76 0 calc(9 * var(--u)), #a86d58 calc(9 * var(--u)) calc(9.8 * var(--u)), transparent calc(9.8 * var(--u))),
-      radial-gradient(ellipse calc(330 * var(--u)) calc(260 * var(--u)) at 46% 78%, #f3c3a9, transparent),
-      linear-gradient(#cf937c, #e0a68d 70%, #d59a83);
+      linear-gradient(to top, #5a2012 0 calc(9 * var(--u)), #3d140a calc(9 * var(--u)) calc(9.8 * var(--u)), transparent calc(9.8 * var(--u))),
+      url(./textures/plaster.svg) 0 0 / calc(260 * var(--u)),
+      radial-gradient(ellipse calc(150 * var(--u)) calc(120 * var(--u)) at calc(850 * var(--u)) 82%, #b9552f, transparent),
+      radial-gradient(ellipse calc(230 * var(--u)) calc(230 * var(--u)) at calc(1180 * var(--u)) 80%, #a84b2b, transparent),
+      #6d2a1b;
+  }
+  /* Late light through a window, out of sight to the left. */
+  .sun {
+    position: absolute;
+    left: calc(-112 * var(--u));
+    bottom: calc(78 * var(--u));
+    width: calc(104 * var(--u));
+    height: calc(96 * var(--u));
+    transform: translateZ(calc(0.5 * var(--u))) skew(-16deg, 9deg);
+    filter: blur(calc(2.4 * var(--u)));
+    opacity: 0.34;
+    background: repeating-linear-gradient(90deg, #ffb066 0 calc(31 * var(--u)), transparent calc(31 * var(--u)) calc(36.5 * var(--u)));
+    mask: repeating-linear-gradient(#000 0 calc(45 * var(--u)), transparent calc(45 * var(--u)) calc(51 * var(--u)));
   }
   .floor {
     position: absolute;
@@ -184,9 +214,9 @@
     transform-origin: top;
     transform: rotateX(90deg);
     background:
-      radial-gradient(ellipse calc(360 * var(--u)) calc(260 * var(--u)) at 48% 24%, rgb(255 205 160 / 0.35), transparent),
+      radial-gradient(ellipse calc(360 * var(--u)) calc(260 * var(--u)) at 48% 24%, rgb(255 170 90 / 0.22), transparent),
       repeating-linear-gradient(90deg, rgb(40 15 8 / 0.5) 0 calc(0.5 * var(--u)), transparent calc(0.5 * var(--u)) calc(17 * var(--u))),
-      repeating-linear-gradient(90deg, #8f5638 0 calc(17 * var(--u)), #9a6040 calc(17 * var(--u)) calc(34 * var(--u)), #86502f calc(34 * var(--u)) calc(51 * var(--u)));
+      repeating-linear-gradient(90deg, #4f2413 0 calc(17 * var(--u)), #582917 calc(17 * var(--u)) calc(34 * var(--u)), #481f0f calc(34 * var(--u)) calc(51 * var(--u)));
   }
 
   .desk,
@@ -200,18 +230,8 @@
     transform: translateZ(calc(2 * var(--u)));
   }
   .closet {
-    left: calc(20 * var(--u));
+    left: calc(200 * var(--u));
     transform: translateZ(calc(2 * var(--u)));
-  }
-  .floor-shade {
-    position: absolute;
-    left: -8%;
-    bottom: 0;
-    width: 116%;
-    height: calc(96 * var(--u));
-    transform-origin: bottom;
-    transform: rotateX(-90deg) translateZ(calc(-0.4 * var(--u)));
-    background: radial-gradient(closest-side, rgb(30 8 4 / 0.62) 40%, transparent);
   }
 
   .block {
@@ -250,26 +270,50 @@
   .right {
     transform: translateX(calc(var(--w) * var(--u))) rotateY(-90deg);
   }
-  .birch {
-    --face: linear-gradient(#dcb07c, #c99a65);
-    --lid: linear-gradient(#c39565, #efc896 55%, #f4d3a5);
-    --side: linear-gradient(#b98655, #a5744a);
+  .walnut,
+  .top-board,
+  .front-board {
+    --grain: url(./textures/wood.svg) 0 0 / calc(190 * var(--u)) calc(68 * var(--u));
+    --face: var(--grain), #6b351b;
+    --lid: var(--grain), #8a4d2a;
+    --side: #4a2310;
   }
-  .drawer {
-    --face: radial-gradient(circle calc(1.5 * var(--u)) at 50% 45%, #f2c965 70%, #a8761f 74%, transparent 78%), linear-gradient(#c79763, #b98756);
+  .top-board,
+  .front-board {
+    position: absolute;
+    left: calc(-130 * var(--u));
+    width: calc(330 * var(--u));
   }
-  .shelf {
-    --lid: linear-gradient(#b98a5c, #ecc490);
+  .top-board {
+    bottom: calc(8 * var(--u));
+    height: calc(66 * var(--u));
+    transform-origin: top;
+    transform: rotateX(90deg);
+    /* The window's light falls across it, and fades towards the ends. */
+    background:
+      radial-gradient(ellipse 30% 95% at 62% 40%, rgb(255 178 104 / 0.5), transparent),
+      linear-gradient(90deg, rgb(22 5 0 / 0.72) 24%, transparent 52% 74%, rgb(22 5 0 / 0.6)),
+      var(--grain), #a05c35;
+  }
+  .front-board {
+    bottom: 0;
+    height: calc(74 * var(--u));
+    transform: translateZ(calc(66 * var(--u)));
+    background:
+      linear-gradient(rgb(255 200 140 / 0.55), transparent calc(0.5 * var(--u))),
+      linear-gradient(transparent calc(4.6 * var(--u)), #120502 calc(5 * var(--u)), #1e0a04),
+      linear-gradient(90deg, rgb(22 5 0 / 0.7) 24%, transparent 55% 72%, rgb(22 5 0 / 0.6)),
+      var(--grain), #7a4022;
   }
   .teal {
-    --face: linear-gradient(100deg, #28697b, #1d4f5e);
-    --lid: linear-gradient(#1c4d5c, #2f7488);
-    --side: linear-gradient(90deg, #143b47, #1d5261);
+    --face: linear-gradient(100deg, #22606f, #123a46);
+    --lid: linear-gradient(#123843, #2a6b7c);
+    --side: linear-gradient(90deg, #0b2730, #143f4b);
   }
   .deep {
-    --face: #2b6b7c;
-    --lid: linear-gradient(#0f3038, #1f5260);
-    --side: linear-gradient(90deg, #0e2c34, #1b4a57);
+    --face: linear-gradient(90deg, #2d6f80, #174854);
+    --lid: linear-gradient(#081c22, #1b4c59);
+    --side: linear-gradient(90deg, #081d23, #143b46);
   }
 
   .inside {
@@ -278,13 +322,13 @@
     bottom: 0;
     width: 100%;
     height: 100%;
-    background: linear-gradient(#0d2b33, #15404c 30%, #133a45);
+    background: linear-gradient(#071a20, #0e2f38 30%, #0b272f);
   }
   .back {
     transform: translateZ(calc(1 * var(--u)));
     background:
-      radial-gradient(ellipse at 40% 35%, rgb(255 214 160 / 0.26), transparent 65%),
-      linear-gradient(#0f323b, #174652 40%, #123a45);
+      radial-gradient(ellipse at 40% 35%, rgb(255 180 110 / 0.3), transparent 65%),
+      linear-gradient(#09222a, #10363f 40%, #0a2730);
   }
   .side-left,
   .side-right {
@@ -382,8 +426,8 @@
   }
   .door b {
     transform: rotateY(180deg);
-    background: linear-gradient(90deg, #1a4a57, #235c6c);
-    box-shadow: inset 0 0 0 calc(5 * var(--u)) #1f5665;
+    background: linear-gradient(90deg, rgb(4 16 20 / 0.75), transparent 75%), linear-gradient(#236272, #113a46);
+    box-shadow: inset 0 0 0 calc(5 * var(--u)) rgb(30 90 106 / 0.55);
   }
   .door u {
     position: absolute;
@@ -402,12 +446,10 @@
     left: 4%;
   }
 
-  .hit {
-    position: absolute;
-    inset: 0;
-    transform: translateZ(calc(64 * var(--u)));
-    border-radius: 4px;
+  .open .door u {
+    visibility: hidden;
   }
+
   @media (prefers-reduced-motion: reduce) {
     .world,
     .door {

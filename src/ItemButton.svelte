@@ -1,34 +1,38 @@
 <script lang="ts">
-  import { onHanger } from "./lib/hanger";
-  import type { Item, Spot } from "./lib/layout";
+  import { drawn, hangs, type Spot } from "./lib/layout";
   import { picture } from "./lib/pictures";
 
-  let { spot, onpick }: { spot: Spot; onpick: (item: Item, from: HTMLElement) => void } = $props();
+  let { spot, sharp, lifted, onpick }: { spot: Spot; sharp: number; lifted: boolean; onpick: (id: string) => void } =
+    $props();
 
-  const hangs = $derived(spot.item.category === "clothes" && spot.item.spot === "closet");
-  let size = $state({ width: 1, height: 1 });
+  const hanging = $derived(hangs(spot.item));
+  let size = $state({ width: 1, height: 1, margin: { left: 0, right: 0, top: 0, bottom: 0 } });
+  const inset = $derived((side: keyof typeof size.margin) => `calc(${-size.margin[side] * spot.scale} * var(--u))`);
   const width = $derived(size.width * spot.scale);
   const height = $derived(size.height * spot.scale);
 
   function paint(canvas: HTMLCanvasElement) {
     $effect(() => {
-      size = picture(hangs ? onHanger(spot.item.parts) : spot.item.parts, spot.pose, canvas);
+      size = picture(drawn(spot.item), spot.pose, sharp * spot.scale, canvas, !hanging);
     });
   }
 </script>
 
 <button
-  class={["item", { hangs }]}
+  class={["item", { hanging, lifted }]}
   aria-label={spot.item.name}
-  title={spot.item.name}
+  data-item={spot.item._id}
+  data-cm={size.width}
   style:--x={spot.x}
   style:--y={spot.y}
   style:--z={spot.z}
   style:--w={width}
   style:--h={height}
-  onclick={(event) => onpick(spot.item, event.currentTarget)}
+  onclick={() => onpick(spot.item._id)}
 >
-  <canvas {@attach paint} aria-hidden="true"></canvas>
+  <span style:left={inset("left")} style:right={inset("right")} style:top={inset("top")} style:bottom={inset("bottom")}>
+    <canvas {@attach paint} aria-hidden="true"></canvas>
+  </span>
 </button>
 
 <style>
@@ -40,33 +44,30 @@
     height: calc(var(--h) * var(--u));
     transform: translateX(-50%) translateZ(calc(var(--z) * var(--u)));
   }
-  .item.hangs {
+  .hanging {
     bottom: auto;
     top: calc(100% - var(--y) * var(--u));
     margin-top: calc(-9 * var(--u));
-    transform-origin: top;
+  }
+  /* Room around the item for its shadow. */
+  span {
+    position: absolute;
+    pointer-events: none;
   }
   canvas {
+    display: block;
     width: 100%;
     height: 100%;
-    transition: transform 0.25s ease-out;
+    transition: translate 200ms var(--ease);
   }
-  /* A soft shadow on whatever it stands on. */
-  .item:not(.hangs)::before {
-    content: "";
-    position: absolute;
-    inset: auto -6% -4% -6%;
-    height: max(22%, calc(3 * var(--u)));
-    max-height: calc(9 * var(--u));
-    background: radial-gradient(closest-side, rgb(20 10 10 / 0.5), transparent);
+  /* The close-up is drawing it, so its place is empty. */
+  .lifted {
+    visibility: hidden;
   }
-  .item:hover canvas,
-  .item:focus-visible canvas {
-    transform: translateY(-5%);
-  }
-  .item.hangs:hover canvas,
-  .item.hangs:focus-visible canvas {
-    transform: translateY(2%) scale(1.03);
+  @media (hover: hover) {
+    .item:hover canvas {
+      translate: 0 calc(-2 * var(--u));
+    }
   }
   @media (prefers-reduced-motion: reduce) {
     canvas {

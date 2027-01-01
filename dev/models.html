@@ -7,16 +7,16 @@
 </style>
 <script type="module">
   // Every sample from four sides. Open /dev/models.html?only=name to see one.
-  import { ItemRenderer } from "/src/lib/render.ts";
+  import { Renderer } from "/src/lib/render.ts";
   import samples from "/samples/items.json";
   const only = new URLSearchParams(location.search).get("only");
-  const renderer = new ItemRenderer(document.createElement("canvas"));
+  const renderer = new Renderer(document.createElement("canvas"));
   for (const item of samples) {
     if (only && !item.name.toLowerCase().includes(only.toLowerCase())) continue;
     for (const yaw of only ? [0, 0.6, 1.57, 3.14, 4.2] : [0.5]) {
       const figure = document.createElement("figure");
       const canvas = document.createElement("canvas");
-      const size = renderer.picture(item.parts, { yaw, pitch: 0.25, zoom: 1 }, 40, canvas);
+      const size = renderer.picture(item.parts, { yaw, pitch: 0.25 }, 40, canvas);
       figure.append(canvas, `${item.name}: ${size.width.toFixed(0)} x ${size.height.toFixed(0)} cm`);
       document.body.append(figure);
     }

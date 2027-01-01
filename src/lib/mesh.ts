@@ -137,7 +137,7 @@ function quad(emit: Emit, a: Corner, b: Corner, c: Corner, d: Corner) {
 /** Spins a [radius, height] profile around y. */
 function lathe(profile: Vec2[], w: number, h: number, d: number, emit: Emit) {
   const size = Math.max(w, d);
-  const steps = size > 12 ? 36 : size > 3 ? 24 : 14;
+  const steps = size > 5 ? 64 : size > 2 ? 32 : 16;
   const p = profile.map(([r, y]): Vec2 => [r, (y - 0.5) * h]);
   const slopes = p.slice(1).map(([r, y], i): Vec2 => {
     const dr = ((r - p[i][0]) * (w + d)) / 4;

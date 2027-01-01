@@ -1,8 +1,13 @@
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "../../convex/_generated/api";
+import { onHanger } from "./hanger";
 import type { Pose } from "./render";
 
 export type Item = Omit<FunctionReturnType<typeof api.items.listPublic>[number], "_id"> & { _id: string };
+
+/** What gets drawn: clothes in the closet keep their hanger. */
+export const hangs = (item: Item) => item.category === "clothes" && item.spot === "closet";
+export const drawn = (item: Item) => (hangs(item) ? onHanger(item.parts) : item.parts);
 
 /** Where an item stands. Centimetres; x from the furniture's left, y up, z out from the back. */
 export type Spot = { item: Item; x: number; y: number; z: number; scale: number; pose: Pose };
@@ -12,8 +17,10 @@ export const DESK = { width: 150, depth: 66, height: 74, shelfY: 128, shelfWidth
 export const CLOSET = { width: 132, depth: 58, height: 206, railWidth: 80, railY: 168, topY: 176, floorY: 8 };
 export const CUBBIES = [140, 104, 68, 32];
 
-const FRONT = { yaw: 0.42, pitch: 0.16, zoom: 1 };
-const HANGING = { yaw: 1.02, pitch: 0.1, zoom: 1 };
+const FRONT = { yaw: 0.42, pitch: 0.14 };
+/** Seen from a little above, and turned towards whoever sits at the desk. */
+const atDesk = (x: number): Pose => ({ yaw: 0.5 - (x / DESK.width) * 0.95, pitch: 0.24 });
+const HANGING = { yaw: 1.02, pitch: 0.1 };
 
 const spread = (item: Item, axis: 0 | 1 | 2) =>
   Math.max(...item.parts.map((p) => p.at[axis] + p.size[axis] / 2)) -
@@ -63,6 +70,7 @@ export function arrange(items: Item[]): { desk: Spot[]; closet: ClosetPage[] } {
   let left = row(tall, { x: 6, width: DESK.width - 12, maxW: 64, maxH: 46, y: 0, z: 22, most: 3 }, desk);
   left = [...left, ...row(low, { x: 10, width: DESK.width - 20, maxW: 46, maxH: 16, y: 0, z: 52, most: 4 }, desk)];
   left = row(left, { x: 4, width: DESK.shelfWidth - 8, maxW: 30, maxH: 24, y: DESK.shelfY - DESK.height, z: 12, most: 5 }, desk);
+  for (const spot of desk) spot.pose = atDesk(spot.x);
 
   let clothes = items.filter((item) => item.spot === "closet" && item.category === "clothes");
   let shoes = items.filter((item) => item.spot === "closet" && item.category === "shoes");
