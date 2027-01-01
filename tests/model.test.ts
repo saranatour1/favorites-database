@@ -5,6 +5,7 @@ import { checkParts, checkText, LIMITS, type Part } from "../convex/model";
 import { box, thing } from "./helpers";
 
 const triangle = [[-0.5, -0.5], [0.5, -0.5], [0, 0.5]];
+const dome = [[-0.5, 0.2, 0.2, 0], [0, 1, 1, 0], [0.5, 0.2, 0.2, 0]];
 
 describe("checkParts", () => {
   test("accepts every shape, at the limits", () => {
@@ -15,6 +16,7 @@ describe("checkParts", () => {
       { ...box, shape: "torus", color: "#ABCDEF" },
       { ...box, shape: "extrude", points: triangle },
       { ...box, shape: "lathe", points: [[0, 0], [1, 1]] },
+      { ...box, shape: "shell", points: dome, holes: [[0, 0, 0.5]] },
     ];
     expect(() => checkParts(parts)).not.toThrow();
     expect(() => checkParts(Array(LIMITS.parts).fill(box))).not.toThrow();
@@ -40,7 +42,9 @@ describe("checkParts", () => {
     ["unknown shape", { shape: "cone" as never }, '"shape" must be one of: box'],
     ["unknown finish", { finish: "glossy" as never }, '"finish" must be one of: matte'],
     ["color in a list", { color: ["#a1b2c3"] as never }, '"color"'],
-    ["points on a box", { points: triangle }, "only for extrude and lathe"],
+    ["shell that turns back", { shape: "shell", points: [...dome].reverse() }, "every point"],
+    ["holes in a box", { holes: [[0, 0, 1]] }, "only for shell"],
+    ["points on a box", { points: triangle }, "only for extrude, lathe"],
     ["points that are text", { shape: "extrude", points: [["a", "b"], ...triangle] as never }, "every point"],
     ["points that aren't a list", { shape: "extrude", points: "abc" as never }, '"points" needs 3'],
     ["too many points", { shape: "lathe", points: Array(LIMITS.points + 1).fill([0, 0]) }, '"points" needs'],

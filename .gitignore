@@ -7,3 +7,11 @@ dist
 .env
 .env.*
 !.env.example
+
+# Photos of real things stay private
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.heic
+*.gif

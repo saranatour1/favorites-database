@@ -37,6 +37,7 @@ export const vPart = v.object({
     v.literal("torus"),
     v.literal("extrude"),
     v.literal("lathe"),
+    v.literal("shell"),
   ),
   at: v.array(v.number()),
   size: v.array(v.number()),
@@ -46,12 +47,13 @@ export const vPart = v.object({
   round: v.optional(v.number()),
   taper: v.optional(v.number()),
   points: v.optional(v.array(v.array(v.number()))),
+  holes: v.optional(v.array(v.array(v.number()))),
 });
 export const vParts = v.array(vPart);
 
 export type Part = Infer<typeof vPart>;
 
-export const LIMITS = { parts: 160, points: 64, name: 60, summary: 280, cm: 250 };
+export const LIMITS = { parts: 160, points: 64, holes: 120, name: 60, summary: 280, cm: 250 };
 
 const inRange = (n: unknown, min: number, max: number) =>
   typeof n === "number" && Number.isFinite(n) && n >= min && n <= max;
@@ -96,8 +98,22 @@ export function checkParts(parts: Part[]) {
       if (!points.every((p) => isVector(p, 2, min, max))) {
         fail(`${where}: every point must be [x, y] from ${min} to ${max}.`);
       }
+    } else if (part.shape === "shell") {
+      const points = part.points ?? [];
+      if (!Array.isArray(points) || points.length < 3 || points.length > LIMITS.points) {
+        fail(`${where}: "points" needs 3 to ${LIMITS.points} entries.`);
+      }
+      const forward = points.every((p, i) => i === 0 || p[0] > points[i - 1][0]);
+      if (!forward || !points.every((p) => isVector(p, 4, -0.5, 1) && p[1] > 0 && p[2] > 0)) {
+        fail(`${where}: every point must be [along, width, height, lean], from back to front.`);
+      }
     } else if (part.points !== undefined) {
-      fail(`${where}: "points" is only for extrude and lathe.`);
+      fail(`${where}: "points" is only for extrude, lathe and shell.`);
+    }
+    const holes = part.holes ?? [];
+    if (part.holes !== undefined && part.shape !== "shell") fail(`${where}: "holes" is only for shell.`);
+    if (!Array.isArray(holes) || holes.length > LIMITS.holes || !holes.every((h) => isVector(h, 3, -LIMITS.cm, LIMITS.cm) && h[2] >= 0.05)) {
+      fail(`${where}: "holes" takes up to ${LIMITS.holes} entries of [x, z, width] in cm.`);
     }
   });
 }

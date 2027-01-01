@@ -9,15 +9,19 @@
   // Every sample from four sides. Open /dev/models.html?only=name to see one.
   import { Renderer } from "/src/lib/render.ts";
   const samples = await (await fetch(new URLSearchParams(location.search).get("from") ?? "/samples/items.json")).json();
-  const only = new URLSearchParams(location.search).get("only");
+  const search = new URLSearchParams(location.search);
+  const only = search.get("only");
+  // &poses=0.5,0.4;3,0.4 picks the sides to see, and &size=600 their height.
+  const poses = search.get("poses")?.split(";").map((pose) => pose.split(",").map(Number)) ?? (only ? [0.5, 3.6, -0.9] : [0.5]).map((yaw) => [yaw, 0.45]);
+  if (search.has("size")) document.head.append(Object.assign(document.createElement("style"), { textContent: `canvas { height: ${search.get("size")}px }` }));
   const renderer = new Renderer(document.createElement("canvas"));
   for (const item of samples) {
     if (only && !item.name.toLowerCase().includes(only.toLowerCase())) continue;
-    for (const yaw of only ? [0.5, 3.6, -0.9] : [0.5]) {
+    for (const [yaw, pitch] of poses) {
       const figure = document.createElement("figure");
       const canvas = document.createElement("canvas");
-      const { size, refine } = renderer.picture(item.name, item.parts, { yaw, pitch: 0.45 }, Math.min(24, 900 / Math.max(...item.parts.map((p) => Math.max(...p.size)))), canvas);
-      if (!new URLSearchParams(location.search).has("quick")) while (refine());
+      const { size, refine } = renderer.picture(item.name, item.parts, { yaw, pitch }, Math.min(80, 900 / Math.max(...item.parts.map((p) => Math.max(...p.size)))), canvas);
+      if (!search.has("quick")) while (refine());
       figure.append(canvas, `${item.name}: ${size.width.toFixed(0)} x ${size.height.toFixed(0)} cm`);
       document.body.append(figure);
     }

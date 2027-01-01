@@ -105,6 +105,65 @@ const SHAPES: Record<Part["shape"], (part: Part, emit: Emit) => void> = {
     lathe(real.map(([r, y]): Vec2 => [(r * 2) / w, y / h]), w, h, d, emit);
   },
 
+  shell(part, emit) {
+    const surface = shellSurface(part);
+    const { at } = surface;
+    const end = (part.points ?? []).length - 1;
+    const cells = (part.holes ?? []).map(([x, z, size]) => ({ x, z, size, reach: (size * HOLE_PITCH) / Math.sqrt(3) }));
+    const [near, far] = [Math.min(...cells.map((c) => c.z - c.reach)), Math.max(...cells.map((c) => c.z + c.reach))];
+    /** Inside the ring around a hole, which draws its own piece of the surface. */
+    const taken = ([x, , z]: Vec3) =>
+      z > near && z < far && cells.some((cell) => {
+        const [dx, dz] = [Math.abs(x - cell.x), Math.abs(z - cell.z)];
+        return dz < cell.reach * 0.866 && dx * 0.866 + dz * 0.5 < cell.reach * 0.866;
+      });
+    const patch = (u: number, v: number, a: number, b: number, depth: number) => {
+      const four = [at(u, a), at(v, a), at(v, b), at(u, b)];
+      const inside = cells.length && a < Math.PI - 0.2 && b > 0.2 ? four.filter(([p]) => taken(p)).length : 0;
+      if (inside === 4) return;
+      if (inside && depth < 3) {
+        const [m, c] = [(u + v) / 2, (a + b) / 2];
+        for (const [i, j] of [[u, m], [m, v]]) for (const [k, l] of [[a, c], [c, b]]) patch(i, j, k, l, depth + 1);
+      } else if (cells.length) {
+        // Neighbours can be finer, so each piece reaches a little under the next one.
+        const [x, y] = [(v - u) * 0.06, (b - a) * 0.06];
+        const [i, j, k, l] = [Math.max(u - x, 0), Math.min(v + x, end), Math.max(a - y, 0), Math.min(b + y, Math.PI)];
+        quad(emit, at(i, l), at(j, l), at(j, k), at(i, k));
+      } else quad(emit, four[3], four[2], four[1], four[0]);
+    };
+    const [along, around] = [end * 8, 44];
+    for (let i = 0; i < along; i++) {
+      const [u, v] = [(i / along) * end, ((i + 1) / along) * end];
+      for (let j = 0; j < around; j++) patch(u, v, (j / around) * Math.PI, ((j + 1) / around) * Math.PI, 0);
+      const down: Vec3 = [0, -1, 0];
+      const [a, b, c, d] = [at(u, 0)[0], at(v, 0)[0], at(v, Math.PI)[0], at(u, Math.PI)[0]];
+      quad(emit, [a, down], [b, down], [c, down], [d, down]);
+    }
+    for (const [u, way] of [[0, -1], [end, 1]]) {
+      const flat: Vec3 = [0, 0, way];
+      const middle = at(u, 0)[0].map((v, k) => (v + at(u, Math.PI)[0][k]) / 2) as Vec3;
+      for (let j = 0; j < around; j++) {
+        const pair = [at(u, (j / around) * Math.PI)[0], at(u, ((j + 1) / around) * Math.PI)[0]];
+        if (way < 0) pair.reverse();
+        for (const p of [middle, ...pair]) emit(...p, ...flat);
+      }
+    }
+    for (const { x, z, size, reach } of cells) {
+      const on = (r: number, k: number) => {
+        const a = (k / 12) * TURN;
+        return shellFind(surface, x + Math.cos(a) * (k % 2 ? r * 0.866 : r), z + Math.sin(a) * (k % 2 ? r * 0.866 : r));
+      };
+      for (let k = 0; k < 12; k++) {
+        const [a, b] = [on(size / Math.sqrt(3), k), on(size / Math.sqrt(3), k + 1)];
+        quad(emit, on(reach * 1.04, k), a, b, on(reach * 1.04, k + 1)); // Overlaps, so no gap shows.
+        const deep = ([p, n]: Corner) => p.map((v, i) => v - n[i] * HOLE_DEPTH) as Vec3;
+        const turn = ((k + 0.5) / 12) * TURN;
+        const wall: Vec3 = [-Math.cos(turn), 0, -Math.sin(turn)];
+        quad(emit, [a[0], wall], [deep(a), wall], [deep(b), wall], [b[0], wall]);
+      }
+    }
+  },
+
   sphere({ size: [w, h, d] }, emit) {
     const steps = Math.max(w, h, d) > 3 ? 28 : 10;
     const ring = Array.from({ length: steps + 1 }, (_, i): Vec2 => {
@@ -132,6 +191,62 @@ const SHAPES: Record<Part["shape"], (part: Part, emit: Emit) => void> = {
 };
 
 type Corner = [Vec3, Vec3];
+
+const HOLE_PITCH = 1.34; // From one hole to the next, so their rims meet.
+const HOLE_DEPTH = 0.2;
+
+/** A shell's surface: `u` counts its cross-sections, `a` goes over the top from its +x side to its -x side. */
+export function shellSurface({ size: [w, h, d], points = [], round = 0.5 }: Pick<Part, "size" | "points" | "round">) {
+  const end = points.length - 1;
+  const bend = 1 - round * 0.5;
+  const spot = (u: number, a: number): Vec3 => {
+    const i = Math.min(Math.max(Math.floor(u), 0), end - 1);
+    const t = u - i;
+    const [p, q] = [points[i], points[i + 1]];
+    const [before, after] = [points[i - 1] ?? p, points[i + 2] ?? q];
+    const [along, wide, tall, lean] = p.map((v, k) => {
+      // Slopes follow the distance along the body, so uneven sections don't ripple.
+      const slope = (l: number[], r: number[]) => ((r[k] - l[k]) / (r[0] - l[0] || 1)) * (q[0] - p[0]);
+      const [b, c] = [slope(before, q), slope(p, after)];
+      return k === 0
+        ? v + (q[0] - v) * t
+        : (2 * t ** 3 - 3 * t * t + 1) * v + (t ** 3 - 2 * t * t + t) * b + (3 * t * t - 2 * t ** 3) * q[k] + (t ** 3 - t * t) * c;
+    });
+    const [c, s] = [Math.cos(a), Math.max(Math.sin(a), 0)];
+    const up = s ** bend;
+    const tuck = Math.min(s / 0.5, 1);
+    const side = Math.sign(c) * Math.abs(c) ** bend * (0.86 + 0.14 * tuck * (2 - tuck));
+    return [(side + lean * up) * wide * (w / 2), up * tall * h - h / 2, along * d];
+  };
+  const at = (u: number, a: number): Corner => {
+    const e = 0.002;
+    const [l, r] = [spot(Math.max(u - e, 0), a), spot(Math.min(u + e, end), a)];
+    const [m, n] = [spot(u, Math.max(a - e, 0)), spot(u, Math.min(a + e, Math.PI))];
+    const [x, y] = [r.map((v, k) => v - l[k]), n.map((v, k) => v - m[k])];
+    const normal = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+    const length = -Math.hypot(...normal) || 1;
+    return [spot(u, a), normal.map((v) => v / length) as Vec3];
+  };
+  return { at, spot, end };
+}
+
+/** The place on a shell's top right above x and z. */
+export function shellFind({ at, spot, end }: ReturnType<typeof shellSurface>, x: number, z: number): Corner {
+  let [a, u] = [Math.PI / 2, end / 2];
+  for (let round = 0; round < 2; round++) {
+    for (let [low, high, k] = [0, end, 0]; k < 18; k++) {
+      u = (low + high) / 2;
+      if (spot(u, a)[2] < z) low = u;
+      else high = u;
+    }
+    for (let [low, high, k] = [0.05, Math.PI - 0.05, 0]; k < 18; k++) {
+      a = (low + high) / 2;
+      if (spot(u, a)[0] > x) low = a;
+      else high = a;
+    }
+  }
+  return at(u, a);
+}
 function quad(emit: Emit, a: Corner, b: Corner, c: Corner, d: Corner) {
   for (const [p, n] of [a, b, c, a, c, d]) emit(...p, ...n);
 }
