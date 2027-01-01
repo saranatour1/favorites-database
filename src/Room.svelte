@@ -140,14 +140,14 @@
     const layer = (name: "back" | "front") => (shown ? scene!.show(name) : scene!.draw(things, camera!, look, name));
     scene.clear();
     layer("back");
-    const tag = canDrawHtml && sheet?.querySelector(".label");
+    const tag = canDrawHtml && marked?.whole;
     if (canDrawHtml && !(tag && near)) scene.showPage(shown ? "back" : undefined);
     else if (back) {
       back.getContext("2d", { alpha: false })!.drawImage(scene.canvas, 0, 0);
       scene.clear();
     }
     layer("front");
-    if (tag) scene.showPage(undefined, tag.getBoundingClientRect(), scene.canvas.width / width);
+    if (tag) scene.showPage(undefined, tag, scene.canvas.width / width);
   }
 
   const density = () => Math.min(devicePixelRatio, 2, 2600 / width);
@@ -165,8 +165,7 @@
       } catch {
         return (canvas as DrawableCanvas).requestPaint();
       }
-      const scale = density();
-      (canvas as DrawableCanvas).updateElementGeometry?.(sheet!, { canvasTransform: new DOMMatrix([scale, 0, 0, scale, 0, 0]) });
+      (canvas as DrawableCanvas).updateElementGeometry?.(sheet!, { canvasTransform: new DOMMatrix() });
       compose();
     };
     if (canDrawHtml) canvas.addEventListener("paint", copy);

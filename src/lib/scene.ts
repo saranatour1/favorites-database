@@ -490,7 +490,7 @@ export class Scene {
     (gl as unknown as HtmlInCanvas).texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, element, { width, height });
   }
 
-  showPage(lit?: Layer, part?: DOMRect, scale = 1) {
+  showPage(lit?: Layer, part?: { left: number; top: number; width: number; height: number }, scale = 1) {
     const gl = this.gl;
     if (this.page?.size !== `${this.canvas.width}x${this.canvas.height}`) return;
     gl.useProgram(this.print.program);
@@ -503,7 +503,7 @@ export class Scene {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     if (part) {
       gl.enable(gl.SCISSOR_TEST);
-      gl.scissor(part.left * scale, this.canvas.height - part.bottom * scale, part.width * scale, part.height * scale);
+      gl.scissor(part.left * scale, this.canvas.height - (part.top + part.height) * scale, part.width * scale, part.height * scale);
     }
     this.quad(this.print, this.page.image);
     gl.disable(gl.SCISSOR_TEST);
