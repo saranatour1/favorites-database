@@ -23,7 +23,7 @@ async function forOwner(ctx: QueryCtx, { _id, _creationTime, categoryId, ...item
 async function load(ctx: QueryCtx, rawId: string) {
   const id = ctx.db.normalizeId("items", rawId);
   const item = id && (await ctx.db.get("items", id));
-  if (!item) throw new ConvexError(`No item with id ${rawId}. Call list_items to see the ids.`);
+  if (!item) throw new ConvexError(`No item with id ${rawId}. Run items:listForOwner to see the ids.`);
   return item;
 }
 

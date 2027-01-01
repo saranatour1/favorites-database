@@ -1,7 +1,6 @@
 import { expect, test } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import * as items from "../convex/items";
-import * as mcp from "../convex/mcp";
 import { box, insertItem, setup, tables, thing } from "./helpers";
 
 test("the site gets public items only, with exactly their public fields", async () => {
@@ -15,10 +14,25 @@ test("the site gets public items only, with exactly their public fields", async 
 });
 
 test("listPublic is the only function that clients can call", () => {
-  const open = Object.entries({ ...items, ...mcp })
+  const open = Object.entries(items)
     .filter(([, fn]) => (fn as { isPublic?: boolean } | undefined)?.isPublic)
     .map(([name]) => name);
   expect(open).toEqual(["listPublic"]);
+});
+
+test("an item starts as a draft, and the owner can list, publish, hide and delete it", async () => {
+  const t = setup();
+  const { parts, ...text } = thing;
+  const { id, ...added } = await t.mutation(internal.items.add, thing);
+  expect(added).toEqual({ ...text, status: "draft" });
+  const live = await insertItem(t, true);
+  const ids = async (args = {}) => (await t.query(internal.items.listForOwner, args)).map((item) => item.id);
+  expect(await ids()).toEqual([live, id]);
+  expect(await ids({ status: "draft" })).toEqual([id]);
+  expect((await t.mutation(internal.items.setVisibility, { id, public: true })).status).toBe("public");
+  expect((await t.mutation(internal.items.setVisibility, { id, public: false })).status).toBe("draft");
+  expect(await t.mutation(internal.items.remove, { id })).toEqual({ deleted: thing.name });
+  await expect(t.mutation(internal.items.remove, { id })).rejects.toThrow("No item with id");
 });
 
 test("items share one category row, and a new word makes a new one", async () => {

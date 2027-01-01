@@ -10,9 +10,7 @@
 
 import type * as http from "../http.js";
 import type * as items from "../items.js";
-import type * as mcp from "../mcp.js";
 import type * as model from "../model.js";
-import type * as prompt from "../prompt.js";
 
 import type {
   ApiFromModules,
@@ -23,9 +21,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   http: typeof http;
   items: typeof items;
-  mcp: typeof mcp;
   model: typeof model;
-  prompt: typeof prompt;
 }>;
 
 /**
@@ -55,6 +51,5 @@ export declare const internal: FilterApi<
 >;
 
 export declare const components: {
-  mcp: import("@convex-dev/mcp/_generated/component.js").ComponentApi<"mcp">;
   staticHosting: import("@convex-dev/static-hosting/_generated/component.js").ComponentApi<"staticHosting">;
 };

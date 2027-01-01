@@ -12,7 +12,6 @@
     "deploy": "convex dev --once && static-hosting upload --build"
   },
   "dependencies": {
-    "@convex-dev/mcp": "0.1.0",
     "@convex-dev/static-hosting": "0.2.2",
     "convex": "1.52.0",
     "convex-svelte": "0.15.1"
