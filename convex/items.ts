@@ -7,7 +7,7 @@ import {
   type MutationCtx,
 } from "./_generated/server";
 import { startDraft } from "./draft";
-import { checkParts, checkText, vCategory, vParts, vSpot, vStatus } from "./model";
+import { checkLink, checkParts, checkStand, checkText, vCategory, vParts, vSpot, vStatus } from "./model";
 
 const MAX_ITEMS = 200;
 const STILL_DRAFTING = "This item is still being drafted. Try again in a minute.";
@@ -23,6 +23,8 @@ export const listPublic = query({
       category: vCategory,
       spot: vSpot,
       parts: vParts,
+      link: v.optional(v.string()),
+      stand: v.optional(v.array(v.number())),
     }),
   ),
   handler: async (ctx) => {
@@ -30,13 +32,15 @@ export const listPublic = query({
       .query("items")
       .withIndex("by_status", (q) => q.eq("status", "public"))
       .take(MAX_ITEMS);
-    return items.map(({ _id, name, summary, category, spot, parts }) => ({
+    return items.map(({ _id, name, summary, category, spot, parts, link, stand }) => ({
       _id,
       name,
       summary,
       category,
       spot,
       parts,
+      ...(link ? { link } : {}),
+      ...(stand ? { stand } : {}),
     }));
   },
 });
@@ -49,6 +53,8 @@ export const vOwnerItem = v.object({
   spot: vSpot,
   status: vStatus,
   partCount: v.number(),
+  link: v.union(v.string(), v.null()),
+  stand: v.union(v.array(v.number()), v.null()),
   leftOut: v.array(v.string()),
   error: v.union(v.string(), v.null()),
 });
@@ -61,6 +67,8 @@ const forOwner = (item: Doc<"items">) => ({
   spot: item.spot,
   status: item.status,
   partCount: item.parts.length,
+  link: item.link ?? null,
+  stand: item.stand ?? null,
   leftOut: item.leftOut ?? [],
   error: item.error ?? null,
 });
@@ -98,11 +106,15 @@ export const add = internalMutation({
     category: vCategory,
     spot: vSpot,
     parts: vParts,
+    link: v.optional(v.string()),
+    stand: v.optional(v.array(v.number())),
   },
   returns: vOwnerItem,
   handler: async (ctx, args) => {
     checkText(args.name, args.summary);
     checkParts(args.parts);
+    if (args.link !== undefined) checkLink(args.link);
+    if (args.stand) checkStand(args.stand);
     return afterChange(ctx, await ctx.db.insert("items", { ...args, status: "draft" }));
   },
 });
@@ -115,6 +127,8 @@ export const update = internalMutation({
     category: v.optional(vCategory),
     spot: v.optional(vSpot),
     parts: v.optional(vParts),
+    link: v.optional(v.string()),
+    stand: v.optional(v.array(v.number())),
   },
   returns: vOwnerItem,
   handler: async (ctx, { id, ...changes }) => {
@@ -122,9 +136,13 @@ export const update = internalMutation({
     if (item.status === "drafting") throw new ConvexError(STILL_DRAFTING);
     checkText(changes.name ?? item.name, changes.summary ?? item.summary);
     if (changes.parts) checkParts(changes.parts);
+    if (changes.link) checkLink(changes.link);
+    if (changes.stand?.length) checkStand(changes.stand);
     const rescued = item.status === "failed" && changes.parts;
     await ctx.db.patch("items", item._id, {
       ...changes,
+      ...(changes.link === "" ? { link: undefined } : {}),
+      ...(changes.stand?.length === 0 ? { stand: undefined } : {}),
       ...(changes.spot ? { chosenSpot: changes.spot } : {}),
       ...(rescued ? { status: "draft" as const, error: undefined } : {}),
     });

@@ -10,7 +10,7 @@ type Vec3 = [number, number, number];
 type Vec2 = [number, number];
 type Emit = (x: number, y: number, z: number, nx: number, ny: number, nz: number) => void;
 
-const FINISH = { matte: 0, satin: 85, metal: 170, pearl: 212, glow: 255 };
+const FINISH = { matte: 0, leather: 42, satin: 85, metal: 170, pearl: 212, glow: 255 };
 const TURN = Math.PI * 2;
 const SMOOTH = Math.cos(0.75); // Corners sharper than about 43 degrees stay hard.
 
@@ -123,7 +123,12 @@ const SHAPES: Record<Part["shape"], (part: Part, emit: Emit) => void> = {
 
   extrude({ size: [w, h, d], points = [], bend }, emit) {
     const outline = curve(points.map(([x, y]): Vec2 => [x * w, y * h]), true);
-    prism(outline, d, Math.min(d * 0.46, Math.min(w, h) * 0.07, 2.5), bend ? wrap(bend, w, emit) : emit);
+    // Thin strokes, such as handwriting, get a finer edge. Half their width is area over length.
+    const next = (i: number) => outline[(i + 1) % outline.length];
+    const area = Math.abs(outline.reduce((sum, [x, y], i) => sum + x * next(i)[1] - next(i)[0] * y, 0)) / 2;
+    const length = outline.reduce((sum, [x, y], i) => sum + Math.hypot(next(i)[0] - x, next(i)[1] - y), 0);
+    const bevel = Math.min(d * 0.46, Math.min(w, h) * 0.07, (area / length) * 0.45, 2.5);
+    prism(outline, d, bevel, bend ? wrap(bend, w, emit) : emit);
   },
 
   cylinder({ size: [w, h, d], taper = 1 }, emit) {

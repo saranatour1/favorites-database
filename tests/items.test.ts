@@ -6,7 +6,7 @@ import * as mcp from "../convex/mcp";
 import * as photos from "../convex/photos";
 import { countPhotos, getItem, insertItem, setup, storePhoto, thing } from "./helpers";
 
-test("listPublic returns published items only, with exactly six fields", async () => {
+test("listPublic returns published items only, with exactly its public fields", async () => {
   const t = setup();
   const secrets = { note: "secret note", leftOut: ["secret detail"], error: "secret error", photo: await storePhoto(t) };
   for (const status of ["draft", "drafting", "failed"] as const) await insertItem(t, { ...secrets, status });

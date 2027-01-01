@@ -3,7 +3,7 @@ import { ConvexError, v } from "convex/values";
 import { components, internal } from "./_generated/api";
 import { vOwnerItem } from "./items";
 import { vCategory, vParts, vSpot, vStatus } from "./model";
-import { MODEL_GUIDE, PRIVACY_GUIDE } from "./prompt";
+import { MODEL_GUIDE, PLACE_GUIDE, PRIVACY_GUIDE } from "./prompt";
 import { hashToken, newToken } from "./token";
 import { LINK_MINUTES } from "./photos";
 
@@ -60,8 +60,16 @@ export const mcp: McpServer = new McpServer(components.mcp, {
       },
     }),
     add_item: tool({
-      description: `Add an item by writing its 3D model yourself. It is saved as a private draft.\n${MODEL_GUIDE}`,
-      args: { name: v.string(), summary: v.string(), category: vCategory, spot: vSpot, parts: vParts },
+      description: `Add an item by writing its 3D model yourself. It is saved as a private draft. ${PLACE_GUIDE}\n${MODEL_GUIDE}`,
+      args: {
+        name: v.string(),
+        summary: v.string(),
+        category: vCategory,
+        spot: vSpot,
+        parts: vParts,
+        link: v.optional(v.string()),
+        stand: v.optional(v.array(v.number())),
+      },
       returns: vOwnerItem,
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       scope: WRITE,
@@ -84,7 +92,9 @@ export const mcp: McpServer = new McpServer(components.mcp, {
     }),
     update_item: tool({
       description:
-        "Change an item's name, summary, category, spot or 3D parts. Only the fields you send change. On a public item the change is live at once. Doesn't work while the item is drafting. Parts follow the format in add_item.",
+        "Change an item's name, summary, category, spot, 3D parts, link or place. Only the fields you send change. On a public item the change is live at once. Doesn't work while the item is drafting. Parts follow the format in add_item. " +
+        PLACE_GUIDE +
+        " Send an empty link or stand to clear it.",
       args: {
         id: v.string(),
         name: v.optional(v.string()),
@@ -92,6 +102,8 @@ export const mcp: McpServer = new McpServer(components.mcp, {
         category: v.optional(vCategory),
         spot: v.optional(vSpot),
         parts: v.optional(vParts),
+        link: v.optional(v.string()),
+        stand: v.optional(v.array(v.number())),
       },
       returns: vOwnerItem,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },

@@ -19,6 +19,7 @@ export const vStatus = v.union(
 
 const vFinish = v.union(
   v.literal("matte"),
+  v.literal("leather"),
   v.literal("satin"),
   v.literal("metal"),
   v.literal("pearl"),
@@ -120,6 +121,20 @@ export function checkParts(parts: Part[]) {
       fail(`${where}: "holes" takes up to ${LIMITS.holes} entries of [x, z, width] in cm.`);
     }
   });
+}
+
+/** Throws unless the link is a plain page: no tracking or affiliate codes can hide in it. */
+export function checkLink(link: string) {
+  const plain = URL.canParse(link) && link.length <= 300 && /^https:\/\/[a-z0-9.-]+\.[a-z]+(\/[^?#\s]*)?$/i.test(link);
+  if (!plain) throw new ConvexError('"link" must be a plain https address, with nothing after a ? or #.');
+}
+
+/** A place on the desk: cm from its left and back edges, then degrees turned. */
+export function checkStand(stand: number[]) {
+  const [x, z, turn] = stand;
+  if (stand.length !== 3 || !inRange(x, 0, 160) || !inRange(z, 0, 110) || !inRange(turn, -180, 180)) {
+    throw new ConvexError('"stand" must be [x, z, turn]: 0 to 160 cm from the left, 0 to 110 cm from the back, -180 to 180 degrees.');
+  }
 }
 
 export function checkText(name: string, summary: string) {

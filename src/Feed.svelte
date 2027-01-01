@@ -1,406 +1,273 @@
 <script lang="ts">
-  import Accordion from "./Accordion.svelte";
-  import { pickFields } from "./lib/fields";
-  import { drawn, hangs, type Item } from "./lib/layout";
-  import { clamp, ease, mix } from "./lib/motion";
-  import { rest } from "./lib/pictures";
-  import { canDrawHtml, Renderer, type Placement } from "./lib/render";
+  import { tick, untrack } from "svelte";
+  import { fade, scale } from "svelte/transition";
+  import type { Item } from "./lib/layout";
+  import { clamp, mix } from "./lib/motion";
+  import { canDrawHtml, framed, Scene, type DrawableCanvas, type Look, type Thing } from "./lib/scene";
 
-  let {
-    items,
-    start,
-    place,
-    locate,
-    follow,
-    onclose,
-    ondone,
-  }: {
-    items: Item[];
-    start: number;
-    place: "desk" | "closet";
-    locate: (id: string) => Promise<Placement | null>;
-    follow: (from: Placement, now: Placement) => void;
-    onclose: () => void;
-    ondone: () => void;
-  } = $props();
+  let { items, start, onmove, onclose, ondone }: { items: Item[]; start: string; onmove: (id: string) => void; onclose: () => void; ondone: () => void } = $props();
 
-  // A feed shows one list for its whole life, so its first values are the ones to keep.
-  // svelte-ignore state_referenced_locally
-  const [list, begun] = [items, start];
-  // The list repeats, and opens in the middle, so it goes on both ways.
-  const count = list.length > 1 ? list.length * Math.ceil(600 / list.length) : 1;
-  const first = list.length > 1 ? Math.floor(count / list.length / 2) * list.length + begun : 0;
-  const itemAt = (index: number) => list[index % list.length];
-  const fields = pickFields(list);
-  const fieldAt = (index: number) => fields[clamp(index, 0, count - 1) % list.length];
-
+  const LOOPS = 40;
+  const KINDS: Record<string, string> = { tech: "technology", home: "for the home", other: "something else" };
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const ZOOM_MS = calm ? 1 : 900;
-  const KINDS: Record<Item["category"], string> = {
-    tech: "Technology",
-    clothes: "Clothes",
-    shoes: "Shoes",
-    bag: "Bag",
-    book: "Book",
-    home: "For the home",
-    other: "Something else",
-  };
-  const ROWS = [
-    { value: "notes", label: "Notes" },
-    { value: "kind", label: "Kind" },
-    { value: "place", label: "Place" },
-  ];
+  const list = untrack(() => items);
+  const count = list.length;
+  const at = (index: number) => list[index % count];
+  const first = (count > 1 ? Math.floor(LOOPS / 2) * count : 0) + Math.max(list.findIndex(({ _id }) => _id === untrack(() => start)), 0);
+  const screens = count > 1 ? LOOPS * count : 1;
 
   let current = $state(first);
-  const near = $derived([current - 1, current, current + 1].filter((i) => i >= 0 && i < count));
-  let opened = $state<string | null>("notes");
-  let arrived = $state(false);
-  let failed = $state(false);
-
+  const near = $derived([current - 1, current, current + 1].filter((index) => index >= 0 && index < screens));
   let scroller: HTMLElement;
-  let field: HTMLElement;
-  let canvas: HTMLCanvasElement;
-  const panels = new Map<number, HTMLElement>();
-  let renderer: Renderer | null = null;
+  let side = $state(0);
 
-  let from: Placement | null = null;
-  let travel = 0; // 0 in the room, 1 close up
-  let heading = 1;
-  const turn = { yaw: 0, pitch: 0 };
-  const spin = { yaw: 0, pitch: 0 };
-  let held = false;
+  type Card = { canvas: HTMLCanvasElement; still: HTMLCanvasElement; yaw: number };
+  const cards = new Map<number, Card>();
+  let scene: Scene | null = null;
   let frame = 0;
+  let fresh = true;
+  let spin = 0;
   let last = 0;
-  // Once nothing moves, the item's real light is worked out and faded in.
-  let still = "";
-  let glow = 0;
 
-  const notes = (item: Item) => item.summary.split(/(?<=[.!?])\s+/).filter(Boolean);
-
-  function wake() {
-    frame ||= requestAnimationFrame(draw);
-  }
-
-  /** Where an item rests, `off` screens away from the middle of the scroll. */
-  function restAt(item: Item, off: number, w: number, h: number): Placement {
-    const mesh = renderer!.load(item._id, () => drawn(item));
-    const [wide, tall, deep] = mesh.max.map((v, i) => v - mesh.min[i]);
-    const phone = w < h * 1.05;
-    const box = phone ? { x: 0.53, y: 0.73, w: 0.84, h: 0.46 } : { x: 0.665, y: 0.53, w: 0.56, h: 0.86 };
-    // Low things are seen from higher up, so there's more of them to see.
-    const lie = mix(0.62, 0.2, clamp(tall / Math.max(wide, deep) / 0.6, 0, 1));
-    const across = Math.hypot(wide, deep) * 0.94;
-    const perCm = Math.min((box.w * w) / across, (box.h * h) / (tall + across * 0.24));
-    return {
-      x: box.x * w,
-      y: (box.y + off * 1.12) * h,
-      perCm: perCm * (1 - Math.min(Math.abs(off), 1) * 0.18),
-      yaw: 0.45 + turn.yaw + (calm ? 0 : off * 1.5),
-      pitch: clamp(lie + turn.pitch, -0.6, 1.3),
-      depth: 1,
+  function set(item: Item, yaw: number) {
+    const { min, max } = scene!.load(item._id, () => item.parts);
+    const [wide, tall, deep] = max.map((v, i) => v - min[i]);
+    const round = Math.hypot(wide, deep) / 2;
+    const middle = [(min[0] + max[0]) / 2, (min[2] + max[2]) / 2];
+    const thing: Thing = {
+      id: item._id,
+      parts: () => item.parts,
+      yaw,
+      seed: item.name.length,
+      at: [-middle[0] * Math.cos(yaw) - middle[1] * Math.sin(yaw), -min[1], middle[0] * Math.sin(yaw) - middle[1] * Math.cos(yaw)],
     };
+    const ring = [0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => [0, tall].map((y) => [Math.cos(i * 0.785) * round * 0.92, y, Math.sin(i * 0.785) * round * 0.92]));
+    const pitch = mix(0.72, 0.2, clamp(tall / Math.max(wide, deep) / 0.6, 0, 1));
+    const look: Look = { studio: true, centre: [0, tall / 2, 0], radius: Math.hypot(round, tall / 2) * 1.05 };
+    return { thing, look, camera: framed(ring, { left: 0.13, right: 0.87, top: 0.1, bottom: 0.75 }, 1, { yaw: 0, pitch, fov: 0.36 }) };
   }
 
-  /** A panel's place on screen. It leans away as it scrolls off. */
-  function lean(off: number, w: number, h: number) {
-    const matrix = new DOMMatrix();
-    const angle = calm ? 0 : clamp(off, -1, 1) * 26;
-    if (Math.abs(off) < 0.0005) return matrix;
-    matrix.translateSelf(w / 2, h / 2 + off * h);
-    const view = new DOMMatrix();
-    view.m34 = -1 / (h * 1.6);
-    return matrix.multiplySelf(view).rotateAxisAngleSelf(1, 0, 0, -angle).translateSelf(-w / 2, -h / 2);
+  function keep({ canvas, still }: Card) {
+    const flat = still.getContext("2d")!;
+    flat.clearRect(0, 0, still.width, still.height);
+    flat.drawImage(scene!.canvas, 0, 0);
+    (canDrawHtml ? () => (canvas as DrawableCanvas).requestPaint() : () => compose(canvas, still))();
   }
 
-  /** The one loop behind the zoom, the scroll and the turning. It stops when they do. */
-  function draw(now: number) {
+  function compose(canvas: HTMLCanvasElement, still: HTMLCanvasElement) {
+    const flat = canvas.getContext("2d")!;
+    flat.fillStyle = "#0b0806";
+    flat.fillRect(0, 0, canvas.width, canvas.height);
+    flat.drawImage(still, 0, 0);
+    const caption = canvas.firstElementChild as HTMLElement | null;
+    if (!canDrawHtml || !caption) return;
+    const ratio = canvas.width / canvas.clientWidth;
+    try {
+      (flat as unknown as { drawElementImage(element: Element, ...box: number[]): void }).drawElementImage(
+        caption,
+        0,
+        canvas.height - caption.offsetHeight * ratio,
+        caption.offsetWidth * ratio,
+        caption.offsetHeight * ratio,
+      );
+    } catch {
+      (canvas as DrawableCanvas).requestPaint();
+    }
+  }
+
+  function quick(index: number) {
+    const card = cards.get(index);
+    if (!scene || !card) return;
+    const { thing, look, camera } = set(at(index), card.yaw);
+    scene.resize(card.canvas.width, card.canvas.height);
+    scene.clear();
+    scene.draw([thing], camera, look, "both");
+    keep(card);
+  }
+
+  const wake = () => (frame ||= requestAnimationFrame(paint));
+  function paint(now: number) {
     frame = 0;
-    if (!renderer) return;
+    const card = cards.get(current);
+    if (!scene || !card) return;
     const seconds = Math.min((now - last) / 1000, 0.05);
     last = now;
-    travel = clamp(travel + (heading * seconds * 1000) / ZOOM_MS, 0, 1);
-    if (!held) {
-      turn.yaw += spin.yaw * seconds;
-      turn.pitch += spin.pitch * seconds;
-      spin.yaw *= Math.exp(-2.4 * seconds);
-      spin.pitch *= Math.exp(-5 * seconds);
+    if (Math.abs(spin) > 0.02) {
+      card.yaw += spin * seconds;
+      spin *= Math.exp(-2.6 * seconds);
+      fresh = true;
+      quick(current);
+      return void wake();
     }
-
-    const [w, h] = [scroller.clientWidth, scroller.clientHeight];
-    const at = scroller.scrollTop / h;
-    const middle = clamp(Math.round(at), 0, count - 1);
-    if (middle !== current) {
-      current = middle;
-      turn.yaw = turn.pitch = spin.yaw = spin.pitch = 0;
-    }
-    const e = ease(travel);
-    const shown = clamp((e - 0.35) / 0.55, 0, 1);
-    field.style.opacity = String(shown);
-    const low = Math.floor(at);
-    field.style.backgroundColor = `color-mix(in oklab, ${fieldAt(low)}, ${fieldAt(low + 1)} ${((at - low) * 100).toFixed(1)}%)`;
-
-    renderer.begin(w, h, density(w));
-    const typed = clamp((e - 0.62) / 0.36, 0, 1);
-    for (const [index, panel] of panels) {
-      const off = index - at;
-      const matrix = lean(off, w, h);
-      const alpha = Math.abs(off) >= 1 ? 0 : typed * (1 - Math.abs(off) * 0.7);
-      if (canDrawHtml) {
-        if (alpha > 0) renderer.panel(index, panel, matrix, alpha);
-        place3d(panel, matrix, density(w));
-      } else {
-        panel.style.transform = matrix.toString();
-        panel.style.opacity = String(alpha);
-      }
-    }
-    let settled: [string, Placement, number] | null = null;
-    for (const index of near) {
-      const off = index - at;
-      if (Math.abs(off) >= 1) continue;
-      const item = itemAt(index);
-      let spot = restAt(item, off, w, h);
-      if (from && e < 1) {
-        if (index !== current) continue;
-        const a = from;
-        const keys = Object.keys(spot) as (keyof Placement)[];
-        spot = Object.fromEntries(keys.map((key) => [key, mix(a[key], spot[key], e)])) as Placement;
-        follow(a, spot);
-      }
-      const shadow = hangs(item) ? 0 : 0.8;
-      renderer.thing(item._id, spot, shadow);
-      if (off === 0) settled = [item._id, spot, shadow];
-    }
-
-    if (travel === 1 && !arrived) arrived = true;
-    if (travel === 0 && heading < 0) return ondone();
-    const moving = Math.abs(spin.yaw) + Math.abs(spin.pitch) > 0.02;
-    if (travel !== (heading > 0 ? 1 : 0) || (moving && !held)) {
-      still = "";
-      return wake();
-    }
-    if (!settled || held) return void (still = "");
-    const pose = JSON.stringify([settled, w, h]);
-    const again = pose !== still;
-    still = pose;
-    if (again) glow = 0;
-    const ready = glow > 0 || renderer.refine(...settled, again);
-    if (ready) renderer.show((glow = Math.min(glow + seconds / 0.35, 1)));
-    if (glow < 1 && renderer.canRefine) wake();
+    if (!scene.canRefine || grip?.held) return;
+    if (fresh) scene.restart();
+    fresh = false;
+    const { thing, look, camera } = set(at(current), card.yaw);
+    scene.resize(card.canvas.width, card.canvas.height);
+    const done = scene.refine([thing], camera, look, ["both"], 4);
+    if (done < 1) return void wake();
+    scene.clear();
+    scene.show("both");
+    keep(card);
   }
 
-  const density = (w: number) => Math.min(devicePixelRatio, 2, 2800 / w);
-
-  type HtmlCanvas = {
-    requestPaint(): void;
-    updateElementGeometry?(element: Element, options: { canvasTransform: DOMMatrix }): void;
-  };
-  /** Tells the browser where a drawn panel is, so clicks and readers find it. */
-  function place3d(panel: HTMLElement, matrix: DOMMatrix, scale: number) {
-    (canvas as unknown as HtmlCanvas).updateElementGeometry?.(panel, {
-      canvasTransform: new DOMMatrix().scaleSelf(scale, scale).multiplySelf(matrix),
-    });
-  }
-
-  function paint(event: Event) {
-    const changed = (event as Event & { changedElements?: Element[] }).changedElements ?? [];
-    const all = changed.length === 0;
-    for (const [index, panel] of panels) {
-      if (!all && !changed.includes(panel)) continue;
-      try {
-        renderer?.copyPanel(index, panel, density(scroller.clientWidth));
-      } catch {
-        (canvas as unknown as HtmlCanvas).requestPaint(); // Not laid out yet.
-      }
-    }
+  const place = (index: number) => (canvas: HTMLCanvasElement) => {
+    const card: Card = { canvas, still: document.createElement("canvas"), yaw: 0.42 };
+    const size = Math.round(side * Math.min(devicePixelRatio, 2));
+    for (const one of [canvas, card.still]) one.width = one.height = size;
+    cards.set(index, card);
+    const painted = () => compose(canvas, card.still);
+    if (canDrawHtml) canvas.addEventListener("paint", painted);
+    quick(index);
+    fresh = true;
     wake();
-  }
-
-  const panelAt = (index: number) => (element: HTMLElement) => {
-    panels.set(index, element);
-    wake();
-    return () => {
-      panels.delete(index);
-      renderer?.forgetPanel(index);
-    };
+    return () => void cards.delete(index);
   };
 
-  function begin(element: HTMLCanvasElement) {
-    // This runs before the elements around the canvas are bound.
-    canvas = element;
-    scroller = element.closest<HTMLElement>(".scroller")!;
-    field = scroller.previousElementSibling as HTMLElement;
-    show(element.closest("dialog")!); // Nothing has a size, or can scroll, until it's open.
+  function show(dialog: HTMLDialogElement) {
+    scroller = dialog.querySelector<HTMLElement>(".scroller")!;
+    dialog.showModal();
     try {
-      renderer = new Renderer(element);
+      scene = new Scene(document.createElement("canvas"), true);
     } catch {
-      failed = true;
-      travel = 1;
-      field.style.opacity = "1";
-      field.style.backgroundColor = fieldAt(first);
-      return;
+      scene = null;
     }
-    rest(true);
-    if (canDrawHtml) element.addEventListener("paint", paint);
-    let height = scroller.clientHeight;
-    scroller.scrollTop = first * height;
-    const watch = new ResizeObserver(() => {
-      if (scroller.clientHeight !== height) {
-        height = scroller.clientHeight;
-        scroller.scrollTop = current * height;
-      }
-      if (canDrawHtml) (element as unknown as HtmlCanvas).requestPaint();
-      wake();
-    });
-    watch.observe(element);
-    locate(itemAt(first)._id).then((spot) => {
-      from = spot;
-      last = performance.now();
-      wake();
-    });
+    const fit = () => {
+      side = Math.round(Math.min(innerWidth * 0.88, innerHeight - 176, 680));
+      tick().then(() => (scroller.scrollTop = current * scroller.clientHeight));
+    };
+    fit();
+    scroller.focus({ preventScroll: true });
+    addEventListener("resize", fit);
     return () => {
-      rest(false);
-      watch.disconnect();
+      removeEventListener("resize", fit);
       cancelAnimationFrame(frame);
-      renderer?.dispose();
-      renderer = null;
+      scene?.dispose();
+      scene = null;
     };
   }
 
-  // Neighbours are ready before they scroll into view.
-  $effect(() => {
-    if (arrived) for (const index of near) renderer?.load(itemAt(index)._id, () => drawn(itemAt(index)));
-  });
-
-  /** Flies the item that's on screen back to its place. */
-  export async function leave() {
-    if (heading < 0) return;
-    if (failed) return ondone();
-    from = (await locate(itemAt(current)._id)) ?? from;
-    heading = -1;
-    last = performance.now();
+  function scrolled() {
+    const index = clamp(Math.round(scroller.scrollTop / scroller.clientHeight), 0, screens - 1);
+    if (index === current) return;
+    current = index;
+    spin = 0;
+    fresh = true;
+    onmove(at(index)._id);
     wake();
   }
 
-  // Sideways turns the item. Up and down stays with the browser's own scrolling.
-  let grip: { id: number; x: number; y: number; time: number } | null = null;
-  let flick = { yaw: 0, pitch: 0 };
-  function down(event: PointerEvent) {
-    if (!event.isPrimary || (event.target as Element).closest("button")) return;
-    grip = { id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp };
-    flick = { yaw: 0, pitch: 0 };
-  }
-  function move(event: PointerEvent) {
-    if (grip?.id !== event.pointerId) return;
-    const [dx, dy] = [event.clientX - grip.x, event.clientY - grip.y];
-    if (!held) {
-      if (Math.hypot(dx, dy) < 5) return;
-      held = true;
-      scroller.setPointerCapture(event.pointerId);
-    }
-    const seconds = Math.max((event.timeStamp - grip.time) / 1000, 0.004);
-    const tip = event.pointerType === "mouse" ? dy * 0.008 : 0;
-    turn.yaw += dx * 0.01;
-    turn.pitch = clamp(turn.pitch + tip, -0.8, 1.1);
-    flick = { yaw: (dx * 0.01) / seconds, pitch: tip / seconds };
-    grip = { id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp };
-    wake();
-  }
-  function up(event: PointerEvent) {
-    if (held && grip && !calm && event.timeStamp - grip.time < 60) {
-      spin.yaw = clamp(flick.yaw, -9, 9);
-      spin.pitch = clamp(flick.pitch, -3, 3);
-    }
-    grip = null;
-    held = false;
-    last = performance.now();
-    wake();
+  const go = (step: number) =>
+    scroller.scrollTo({ top: clamp(current + step, 0, screens - 1) * scroller.clientHeight, behavior: calm ? "instant" : "smooth" });
+
+  function turn(by: number) {
+    const card = cards.get(current);
+    if (!card) return;
+    card.yaw += by;
+    fresh = true;
+    quick(current);
   }
 
   function key(event: KeyboardEvent) {
-    const side = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
-    const step = { ArrowDown: 1, PageDown: 1, ArrowUp: -1, PageUp: -1 }[event.key];
-    if (side) {
-      turn.yaw += side * 0.25;
-      wake();
-    } else if (step) {
-      const target = clamp(current + step, 0, count - 1);
-      scroller.scrollTo({ top: target * scroller.clientHeight, behavior: calm ? "auto" : "smooth" });
-    } else return;
+    const step = { ArrowDown: 1, j: 1, PageDown: 1, ArrowUp: -1, k: -1, PageUp: -1 }[event.key];
+    const way = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    if (event.metaKey || event.ctrlKey || event.altKey || !(step || way)) return;
     event.preventDefault();
+    if (step) return go(step);
+    turn(way! * 0.25);
+    wake();
   }
 
-  function show(dialog: HTMLDialogElement) {
-    if (dialog.open) return;
-    dialog.showModal();
-    dialog.querySelector<HTMLElement>(".scroller")!.focus({ preventScroll: true });
+  let grip: { id: number; x: number; time: number; held: boolean } | null = null;
+  function down(event: PointerEvent) {
+    if (!event.isPrimary || (event.target as Element).closest("a, button")) return;
+    grip = { id: event.pointerId, x: event.clientX, time: event.timeStamp, held: false };
+    spin = 0;
   }
+  function move(event: PointerEvent) {
+    if (grip?.id !== event.pointerId) return;
+    const dx = event.clientX - grip.x;
+    if (!grip.held && Math.abs(dx) < 5) return;
+    if (!grip.held) (event.currentTarget as Element).setPointerCapture(event.pointerId);
+    const seconds = Math.max((event.timeStamp - grip.time) / 1000, 0.004);
+    grip = { ...grip, x: event.clientX, time: event.timeStamp, held: true };
+    spin = calm ? 0 : clamp((dx * 0.01) / seconds, -8, 8);
+    turn(dx * 0.01);
+  }
+  function up(event: PointerEvent) {
+    if (grip && event.timeStamp - grip.time > 60) spin = 0;
+    grip = null;
+    wake();
+  }
+
+  const sizeOf = (item: Item) => {
+    const mesh = scene?.load(item._id, () => item.parts);
+    if (!mesh) return "";
+    const [long, wide] = mesh.max.map((v, i) => Math.max(Math.round(v - mesh.min[i]), 1)).sort((a, b) => b - a);
+    return `${long} x ${wide} cm`;
+  };
+  const host = (link: string) => new URL(link).hostname.replace("www.", "");
 </script>
 
-{#snippet panel(index: number)}
-  {const item = $derived(itemAt(index))}
-  <article
-    {@attach panelAt(index)}
-    {...canDrawHtml ? { drawable: "" } : {}}
-    class={{ arrived }}
-    inert={index !== current}
-    aria-hidden={index !== current}
-  >
-    <h2 class={{ long: item.name.length > 14 }}>{item.name}</h2>
-    <Accordion rows={ROWS} open={arrived ? opened : null} ontoggle={(value) => (opened = opened === value ? null : value)}>
-      {#snippet panel(row)}
-        <ul>
-          {#each row.value === "notes" ? notes(item) : [row.value === "kind" ? KINDS[item.category] : place === "desk" ? "On the desk" : "In the closet"] as line, i (i)}
-            <li class="line" style:--i={i}>{line}</li>
-          {/each}
-        </ul>
-      {/snippet}
-    </Accordion>
-  </article>
+{#snippet caption(item: Item)}
+  <div class="caption" {...canDrawHtml ? { drawable: "" } : {}}>
+    <p>{item.summary}</p>
+    <span>{sizeOf(item)}</span>
+  </div>
 {/snippet}
 
 <dialog
   {@attach show}
-  aria-label="Things {place === 'desk' ? 'on the desk' : 'in the closet'}"
+  aria-label="My things, one at a time"
+  style="--side:{side}px"
+  transition:fade={{ duration: calm ? 0 : 420, delay: 0 }}
+  onoutroend={ondone}
   oncancel={(event) => {
     event.preventDefault();
     onclose();
   }}
 >
-  <div class="field" bind:this={field}></div>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <div
     class="scroller"
-    bind:this={scroller}
     role="region"
-    aria-label="Scroll for the next thing. The left and right arrow keys turn it."
+    aria-label="Up and down go to the next thing. Left and right turn it."
     tabindex="0"
-    onscroll={wake}
-    onpointerdown={down}
-    onpointermove={move}
-    onpointerup={up}
-    onpointercancel={up}
+    onscroll={scrolled}
     onkeydown={key}
   >
-    <div class="track" style:height="{count * 100}%">
-      <div class="pin" style:height="{100 / count}%">
-        {#if failed}
-          {@render panel(current)}
-        {:else if canDrawHtml}
-          <!-- HTML-in-Canvas: the panels are real HTML, drawn behind the 3D item. -->
-          <canvas {@attach begin} {...{ content: "drawable" }}>
-            {#each near as index (index)}{@render panel(index)}{/each}
-          </canvas>
-        {:else}
-          {#each near as index (index)}{@render panel(index)}{/each}
-          <canvas {@attach begin} class="over" aria-hidden="true"></canvas>
-        {/if}
-      </div>
-      {#each [current - 2, ...near, current + 2].filter((i) => i >= 0 && i < count) as index (index)}
-        <div class="stop" style:height="{100 / count}%" style:top="{(index * 100) / count}%"></div>
+    <div class="track" style="height:{screens * 100}%">
+      {#each near as index (index)}
+        {const item = $derived(at(index))}
+        <article style="top:{(index * 100) / screens}%;height:{100 / screens}%" inert={index !== current} aria-hidden={index !== current}>
+          {#if side}
+            <div class="stack" in:scale|global={{ duration: calm || index !== first ? 0 : 620, start: 0.9 }}>
+              <h2>{item.name}</h2>
+              <div class="card" role="presentation" onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up}>
+                {#if canDrawHtml}
+                  <canvas {@attach place(index)} {...{ content: "drawable" }}>{@render caption(item)}</canvas>
+                {:else}
+                  <canvas {@attach place(index)} aria-hidden="true"></canvas>
+                  {@render caption(item)}
+                {/if}
+              </div>
+              <div class="foot">
+                <span>{KINDS[item.category] ?? item.category}</span>
+                {#if item.link}<a href={item.link} target="_blank" rel="noopener noreferrer">{host(item.link)}</a>{/if}
+              </div>
+            </div>
+          {/if}
+        </article>
       {/each}
     </div>
   </div>
-  <button class="close" onclick={onclose} aria-label="Back to the {place}"><span></span></button>
+
+  <button class="corner back" onclick={onclose}>back to the room</button>
+  <span class="corner place">{(current % count) + 1} / {count}</span>
+  <span class="corner hint" aria-hidden="true">scroll · press j / k</span>
+  <div class="ticks" aria-hidden="true">
+    {#each list as item, i (item._id)}<i class={{ now: i === current % count }}></i>{/each}
+  </div>
 </dialog>
 
 <style>
@@ -414,144 +281,190 @@
     border: 0;
     padding: 0;
     overflow: hidden;
-    color: var(--color-paper);
-    background: none;
-    user-select: none;
+    color: #8f857b;
+    background: #050403;
+    font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    letter-spacing: 0.04em;
   }
   dialog::backdrop {
     background: none;
   }
-  .field {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-    background: #3a170d;
-  }
-  /* One lamp, where the item stands. */
-  .field::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background:
-      radial-gradient(ellipse 46% 62% at 62% 46%, rgb(255 190 120 / 0.34), transparent),
-      linear-gradient(transparent 55%, rgb(0 0 0 / 0.35));
-  }
   .scroller {
     position: absolute;
     inset: 0;
-    overflow: hidden scroll;
-    overscroll-behavior: contain;
+    overflow-y: auto;
     scroll-snap-type: y mandatory;
     scrollbar-width: none;
-    touch-action: pan-y;
-    cursor: grab;
+    overscroll-behavior: contain;
+    outline: none;
   }
-  .scroller:active {
-    cursor: grabbing;
-  }
-  .scroller:focus-visible {
-    outline-offset: -6px;
+  .scroller:focus-visible :global(article:not([inert]) .card) {
+    outline: 1px solid rgb(255 255 255 / 0.28);
+    outline-offset: 5px;
   }
   .track {
     position: relative;
   }
-  .pin {
-    position: sticky;
-    top: 0;
-    overflow: hidden;
-  }
-  .stop {
+  article {
     position: absolute;
+    left: 0;
     width: 100%;
-    pointer-events: none;
+    display: grid;
+    place-items: center;
     scroll-snap-align: start;
+    scroll-snap-stop: always;
+  }
+  .stack {
+    width: var(--side);
+  }
+  h2,
+  .foot {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    margin: 0;
+    padding: 0 2px;
+    font-size: 12px;
+    font-weight: 400;
+  }
+  h2 {
+    padding-bottom: 12px;
+  }
+  .foot {
+    min-height: 44px;
+    padding-top: 12px;
+  }
+  .foot a {
+    margin: -12px 0;
+    padding: 12px 0;
+    color: #efe6da;
+    text-decoration: underline;
+    text-decoration-color: rgb(239 230 218 / 0.35);
+    text-underline-offset: 5px;
+  }
+  .card {
+    position: relative;
+    width: var(--side);
+    height: var(--side);
+    overflow: hidden;
+    border-radius: 26px;
+    background: #0b0806;
+    box-shadow: 0 0 0 1px rgb(255 240 220 / 0.09);
+    cursor: grab;
+    touch-action: pan-y;
+    user-select: none;
+  }
+  .card:active {
+    cursor: grabbing;
   }
   canvas {
     display: block;
     width: 100%;
     height: 100%;
   }
-  .over {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-  }
-
-  article {
-    --size: clamp(50px, 7.2vw, 82px);
-    --gutter: max(28px, env(safe-area-inset-left));
+  .caption {
     position: absolute;
     left: 0;
-    top: 0;
-    width: 100%;
-    height: 100%;
-    padding-top: max(26px, env(safe-area-inset-top));
-    transform-origin: 0 0;
+    bottom: 0;
+    width: var(--side);
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 24px;
+    padding: 0 7.5% 7%;
+    color: #efe6da;
   }
-  h2 {
-    max-width: 11.5em;
-    padding: 0 84px 0.24em var(--gutter);
-    font-size: clamp(54px, 8.6vw, 112px);
-    font-weight: 500;
-    line-height: 0.95;
-    letter-spacing: -0.03em;
-    text-wrap: balance;
+  canvas .caption {
+    position: static;
   }
-  .long {
-    font-size: clamp(46px, 7.4vw, 96px);
-  }
-  ul {
-    max-width: min(46vw, 620px);
-    padding: 0 0 18px calc(var(--gutter) + 2px);
-    color: var(--color-amber);
-    font-style: italic;
-    font-size: clamp(25px, 2.9vw, 40px);
-    font-weight: 500;
-    line-height: 1.1;
-    letter-spacing: -0.01em;
-  }
-  @media (max-aspect-ratio: 105/100) {
-    ul {
-      max-width: none;
-      padding-right: 28px;
-    }
-    .field::after {
-      background:
-        radial-gradient(ellipse 80% 40% at 60% 74%, rgb(255 190 120 / 0.34), transparent),
-        linear-gradient(transparent 70%, rgb(0 0 0 / 0.3));
-    }
-  }
-
-  .close {
-    position: absolute;
-    right: max(20px, env(safe-area-inset-right));
-    top: max(26px, env(safe-area-inset-top));
-    width: 48px;
-    height: 48px;
-    transition: rotate var(--open) var(--ease);
-  }
-  .close span::before,
-  .close span::after {
+  .caption::before {
     content: "";
     position: absolute;
-    left: 8px;
-    top: 23px;
-    width: 32px;
+    left: 7.5%;
+    right: 7.5%;
+    top: 0;
+    height: 1px;
+    background: rgb(255 240 220 / 0.2);
+  }
+  canvas .caption {
+    position: relative;
+  }
+  .caption p {
+    margin: 0;
+    padding-top: 18px;
+    font-family: var(--font-display);
+    font-size: clamp(17px, calc(var(--side) * 0.034), 23px);
+    line-height: 1.25;
+    letter-spacing: 0;
+    text-wrap: balance;
+  }
+  .caption span {
+    flex: none;
+    font-size: 13px;
+  }
+  .corner {
+    position: absolute;
+    color: inherit;
+  }
+  .back,
+  .place {
+    top: max(18px, env(safe-area-inset-top));
+  }
+  .back {
+    left: max(20px, env(safe-area-inset-left));
+    margin: -14px;
+    padding: 14px;
+    font: inherit;
+    letter-spacing: inherit;
+    color: #efe6da;
+  }
+  .place {
+    right: max(20px, env(safe-area-inset-right));
+  }
+  .hint {
+    left: 0;
+    right: 0;
+    bottom: max(14px, env(safe-area-inset-bottom));
+    text-align: center;
+    opacity: 0.7;
+    pointer-events: none;
+  }
+  .ticks {
+    position: absolute;
+    right: max(20px, env(safe-area-inset-right));
+    top: 50%;
+    display: grid;
+    justify-items: end;
+    gap: 9px;
+    translate: 0 -50%;
+    pointer-events: none;
+  }
+  .ticks i {
+    width: 8px;
+    height: 1px;
+    background: #6b625a;
+    transition: width 200ms var(--ease);
+  }
+  .ticks .now {
+    width: 22px;
     height: 2px;
-    background: currentColor;
-    rotate: 45deg;
+    background: #fff;
   }
-  .close span::after {
-    rotate: -45deg;
-  }
-  @media (hover: hover) {
-    .close:hover {
-      rotate: 90deg;
+  @media (max-aspect-ratio: 1/1) {
+    .ticks {
+      right: 5px;
+      gap: 7px;
+    }
+    .ticks i {
+      width: 4px;
+    }
+    .ticks .now {
+      width: 9px;
     }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .close {
-      transition: none;
+  @media (hover: none) {
+    .hint {
+      display: none;
     }
   }
 </style>

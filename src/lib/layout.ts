@@ -2,7 +2,7 @@ import type { FunctionReturnType } from "convex/server";
 import type { api } from "../../convex/_generated/api";
 import { onHanger } from "./hanger";
 import { rotation } from "./mesh";
-import type { Pose } from "./render";
+import type { Thing, Vec } from "./scene";
 
 export type Item = Omit<FunctionReturnType<typeof api.items.listPublic>[number], "_id"> & { _id: string };
 
@@ -10,18 +10,32 @@ export type Item = Omit<FunctionReturnType<typeof api.items.listPublic>[number],
 export const hangs = (item: Item) => item.category === "clothes" && item.spot === "closet";
 export const drawn = (item: Item) => (hangs(item) ? onHanger(item.parts) : item.parts);
 
-/** Where an item stands. Centimetres; x from the furniture's left, y up, z out from the back. */
-export type Spot = { item: Item; x: number; y: number; z: number; scale: number; pose: Pose };
-export type ClosetPage = Spot[];
+/** An item and its place in the room. */
+export type Spot = { item: Item; thing: Thing };
 
-export const DESK = { width: 160, depth: 80, height: 74, shelfY: 128, shelfWidth: 118, shelfDepth: 24 };
-export const CLOSET = { width: 132, depth: 58, height: 206, railWidth: 80, railY: 168, topY: 176, floorY: 8 };
+/** Furniture in centimetres. `at` is its left back corner on the floor of the room. */
+export const DESK = {
+  at: [-157, 0, 2] as Vec,
+  width: 160,
+  depth: 80,
+  height: 74,
+  mat: { x: 12, z: 34, width: 102, depth: 42, height: 0.4 },
+};
+export const CLOSET = { at: [200, 0, 2] as Vec, width: 132, depth: 58, height: 206, railWidth: 80, railY: 168, topY: 176, floorY: 8 };
 export const CUBBIES = [140, 104, 68, 32];
 
-const FRONT = { yaw: 0.42, pitch: 0.14 };
-/** Seen from a little above, and turned towards whoever sits at the desk. */
-const atDesk = (x: number): Pose => ({ yaw: 0.5 - (x / DESK.width) * 0.95, pitch: 0.24 });
-const HANGING = { yaw: 1.02, pitch: 0.1 };
+const DEGREE = Math.PI / 180;
+/** In the closet, a little turned. Clothes hang nearly sideways. */
+const [FRONT, HANGING] = [0.42, 0.95];
+
+/** Puts an item at a spot on a piece of furniture. */
+function put(item: Item, on: { at: Vec }, [x, y, z]: Vec, yaw: number, scale = 1): Spot {
+  const seed = [...item.name].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 997, 7) / 100;
+  const at: Vec = [on.at[0] + x, on.at[1] + y, on.at[2] + z];
+  // The key changes with the parts, so an edited item is drawn anew.
+  const id = `${item._id} ${item.parts.length} ${JSON.stringify(item.parts).length}`;
+  return { item, thing: { id, parts: () => drawn(item), at, yaw, scale, seed } };
+}
 
 /** How far an item reaches from its own middle, along each axis. */
 function spread(item: Item) {
@@ -40,9 +54,9 @@ function spread(item: Item) {
 }
 
 /** Rough width and height on screen, before the exact picture is drawn. */
-function size(item: Item, pose: Pose) {
+function size(item: Item, yaw: number) {
   const [wide, tall, deep] = spread(item);
-  return { w: wide * Math.cos(pose.yaw) + deep * Math.sin(pose.yaw) * 0.7, h: tall };
+  return { w: wide * Math.cos(yaw) + deep * Math.sin(yaw) * 0.7, h: tall };
 }
 
 /** Shrinks things that are too big, and enlarges tiny ones so they can be tapped. */
@@ -67,39 +81,56 @@ function row(items: Item[], space: { x: number; width: number; maxW: number; max
   const gap = (space.width - used) / (taken.length + 1);
   let x = space.x + gap;
   for (const { item, w, scale } of taken) {
-    out.push({ item, x: x + apart / 2 + w / 2, y: space.y, z: space.z, scale, pose: FRONT });
+    out.push(put(item, CLOSET, [x + apart / 2 + w / 2, space.y, space.z], FRONT, scale));
     x += w + apart + gap;
   }
   return rest;
 }
 
-/** The first in the middle, small things next to it and the rest outside. */
-function middle(items: Item[]) {
-  const [first, ...rest] = items;
-  const [left, right]: Item[][] = [[], []];
-  rest.reverse().forEach((item, i) => (i % 4 === 0 || i % 4 === 3 ? right.push(item) : left.unshift(item)));
-  return first ? [...left, first, ...right] : [];
+/** How far the desk reaches at x. It's deeper on the right. */
+const front = (x: number) => 80 + 30 * Math.min(Math.max((x - 84) / 40, 0), 1);
+
+/** Puts things on the desk: first those with a place of their own, then the rest where there's room. */
+function settle(items: Item[], out: Spot[]) {
+  const taken: { x: number; z: number; w: number; d: number }[] = [];
+  const { mat } = DESK;
+  const settled = (item: Item, x: number, z: number, turn: number, w: number, d: number, scale = 1) => {
+    taken.push({ x, z, w, d });
+    const onMat = x > mat.x && x < mat.x + mat.width && z > mat.z && z < mat.z + mat.depth;
+    out.push(put(item, DESK, [x, DESK.height + (onMat ? mat.height : 0), z], turn * DEGREE, scale));
+  };
+  for (const item of items.filter(({ stand }) => stand)) {
+    const [x, z, turn] = item.stand!;
+    const [wide, , deep] = spread(item);
+    const [s, c] = [Math.abs(Math.sin(turn * DEGREE)), Math.abs(Math.cos(turn * DEGREE))];
+    settled(item, x, z, turn, wide * c + deep * s, wide * s + deep * c);
+  }
+  const rest: Item[] = [];
+  // Tall things first, as they belong at the back.
+  const loose = items.filter(({ stand }) => !stand).map((item) => ({ item, size: spread(item) }));
+  for (const { item, size } of loose.sort((a, b) => b.size[1] - a.size[1])) {
+    const scale = Math.min(1, 62 / size[0], 66 / size[1], 60 / size[2]);
+    const [w, d] = [size[0] * scale, size[2] * scale];
+    const free = (x: number, z: number) =>
+      z + d / 2 < Math.min(front(x - w / 2), front(x + w / 2)) - 1 &&
+      taken.every((t) => Math.abs(t.x - x) > (t.w + w) / 2 + 1.5 || Math.abs(t.z - z) > (t.d + d) / 2 + 1.5);
+    let found = false;
+    for (let z = d / 2 + 2; z < 110 && !found; z += 3) {
+      for (let x = w / 2 + 2; x < DESK.width - w / 2 - 1 && !found; x += 3) {
+        if (!free(x, z)) continue;
+        settled(item, x, z, 0, w, d, scale);
+        found = true;
+      }
+    }
+    if (!found) rest.push(item);
+  }
+  return rest;
 }
 
-export function arrange(items: Item[]): { desk: Spot[]; closet: ClosetPage[] } {
+export function arrange(items: Item[]): { desk: Spot[]; closet: Spot[][] } {
   const desk: Spot[] = [];
-  const onDesk = items.filter((item) => item.spot === "desk").map((item) => ({ item, ...size(item, FRONT) }));
-  onDesk.sort((a, b) => b.h - a.h);
-  const just = (list: typeof onDesk) => list.map(({ item }) => item);
-  // Tall things stand at the back, then what stands up, then what lies flat on the mat.
-  const back = onDesk.filter(({ w, h }) => h > 20 && w > 14);
-  let left = row(just(back), { x: -3, width: DESK.width + 6, maxW: 62, maxH: 66, y: 0, z: 20, most: 4, apart: 1 }, desk);
-  const upright = just(onDesk.filter((thing) => thing.h > 5.5 && !back.includes(thing)).sort((a, b) => a.w - b.w));
-  left = [...left, ...row(upright, { x: 12, width: DESK.width - 20, maxW: 46, maxH: 32, y: 0, z: 45, most: 8 }, desk)];
-  const flat = onDesk.filter(({ h }) => h <= 5.5).sort((a, b) => b.w * b.h - a.w * a.h);
-  // The desk is deeper on the right, so the widest thing too many goes there.
-  const aside = flat.length > 5 ? flat.reduce((a, b) => (b.w > a.w ? b : a)) : null;
-  const near = just(flat.filter((thing) => thing !== aside));
-  const more = row(middle(near.slice(0, 5)), { x: 6, width: DESK.width - 14, maxW: 46, maxH: 21, y: 0, z: 66, most: 5 }, desk);
-  const corner = [...(aside ? [aside.item] : []), ...near.slice(5), ...more];
-  left = [...left, ...row(corner, { x: 104, width: 54, maxW: 46, maxH: 21, y: 0, z: 93, most: 3, apart: 1 }, desk)];
-  left = row(left, { x: 4, width: DESK.shelfWidth - 8, maxW: 30, maxH: 24, y: DESK.shelfY - DESK.height, z: 12, most: 5 }, desk);
-  for (const spot of desk) spot.pose = { ...atDesk(spot.x), pitch: size(spot.item, FRONT).h > 5.5 ? 0.24 : 0.36 };
+  // What doesn't fit on the desk goes in the closet.
+  const left = settle(items.filter((item) => item.spot === "desk"), desk);
 
   let clothes = items.filter((item) => item.spot === "closet" && item.category === "clothes");
   let shoes = items.filter((item) => item.spot === "closet" && item.category === "shoes");
@@ -108,22 +139,17 @@ export function arrange(items: Item[]): { desk: Spot[]; closet: ClosetPage[] } {
   const big = (item: Item) => size(item, FRONT).h > 30;
   shoes = [...others.filter(big), ...shoes];
   others = others.filter((item) => !big(item));
-  const closet: ClosetPage[] = [];
+  const closet: Spot[][] = [];
   do {
     const page: Spot[] = [];
     const hung = clothes.slice(0, 6);
     clothes = clothes.slice(6);
     hung.forEach((item, i) => {
-      const box = size(item, HANGING);
+      const top = spread(item)[1];
       const step = Math.min(13, (CLOSET.railWidth - 40) / Math.max(hung.length - 1, 1));
-      page.push({
-        item,
-        x: CLOSET.railWidth / 2 + (i - (hung.length - 1) / 2) * step,
-        y: CLOSET.railY - 5,
-        z: 30 + i * 0.5,
-        scale: Math.min(1.25, 104 / box.h, 62 / box.w),
-        pose: HANGING,
-      });
+      const scale = Math.min(1.1, 104 / top);
+      const x = CLOSET.railWidth / 2 + (i - (hung.length - 1) / 2) * step;
+      page.push(put(item, CLOSET, [x, CLOSET.railY - (top + 5.2) * scale, 30], hung.length > 1 ? HANGING : FRONT, scale));
     });
     shoes = row(shoes, { x: 3, width: CLOSET.railWidth - 6, maxW: 40, maxH: 46, y: CLOSET.floorY, z: 40, most: 3, apart: 1 }, page);
     for (const y of CUBBIES) {

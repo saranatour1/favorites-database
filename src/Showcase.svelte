@@ -5,7 +5,6 @@
   import Accordion from "./Accordion.svelte";
   import Feed from "./Feed.svelte";
   import { arrange, type Item } from "./lib/layout";
-  import type { Placement } from "./lib/render";
   import Room, { type View } from "./Room.svelte";
 
   setupConvex(import.meta.env.VITE_CONVEX_URL);
@@ -19,89 +18,62 @@
   let view = $state<View>("desk");
   let page = $state(0);
   const rack = $derived(places.closet[page % places.closet.length]);
-
-  let picked = $state<{ items: Item[]; start: number } | null>(null);
-  let lifted = $state<string | null>(null);
-  let feed = $state<Feed>();
-  let stage: HTMLElement;
+  let picked = $state<string | null>(null);
+  let latest = "";
+  let room: HTMLElement;
 
   const ROWS = [
     { value: "desk", label: "Desk" },
     { value: "closet", label: "Closet" },
   ] as const;
   const MOST = 5;
+  let all = $state(false);
 
-  async function open(id: string) {
+  function open(id: string) {
     if (picked) return;
-    const items = things[view];
-    await show(id);
-    picked = { items, start: items.findIndex((item) => item._id === id) };
-    lifted = id;
+    picked = latest = id;
+    show(id);
     history.pushState({ feed: true }, "");
   }
 
-  /** Turns to the rack an item hangs on, so it can be found in the room. */
-  async function show(id: string) {
+  /** Turns to the side of the room, and the rack, that an item is on. */
+  function show(id: string) {
     const at = places.closet.findIndex((spots) => spots.some((spot) => spot.item._id === id));
-    if (view === "closet" && at >= 0) page = at;
-    await tick();
+    view = at < 0 ? "desk" : "closet";
+    if (at >= 0) page = at;
   }
 
-  /** Where an item is on screen in the room, with the room itself at rest. */
-  async function locate(id: string): Promise<Placement | null> {
-    await show(id);
-    lifted = id;
-    const button = stage.querySelector<HTMLElement>(`[data-item="${CSS.escape(id)}"]`);
-    const spot = [...places.desk, ...rack].find((place) => place.item._id === id);
-    if (!button || !spot) return null;
-    const moved = stage.style.transform;
-    stage.style.transform = "";
-    const box = button.getBoundingClientRect();
-    stage.style.transform = moved;
-    return {
-      ...spot.pose,
-      x: box.left + box.width / 2,
-      y: box.top + box.height / 2,
-      perCm: box.width / Number(button.dataset.cm),
-      depth: 0,
-    };
+  function leave() {
+    if (!picked) return;
+    picked = null;
+    show(latest);
   }
-
-  /** Moves the room with the item, so both feel like one camera. */
-  function follow(from: Placement, now: Placement) {
-    const scale = now.perCm / from.perCm;
-    stage.style.transform = `translate(${now.x - from.x * scale}px, ${now.y - from.y * scale}px) scale(${scale})`;
-  }
-
-  function done() {
-    const id = lifted;
-    picked = lifted = null;
-    stage.style.transform = "";
-    tick().then(() => stage.querySelector<HTMLElement>(`[data-item="${CSS.escape(id ?? "")}"]`)?.focus());
+  function settle() {
+    tick().then(() => room.querySelector<HTMLElement>(`[data-item="${CSS.escape(latest)}"]`)?.focus());
   }
 </script>
 
-<svelte:window onpopstate={() => feed?.leave()} />
+<svelte:window onpopstate={leave} />
 
 <main class="relative h-full overflow-hidden">
   <h1 class="sr-only">My favorites</h1>
-  <div bind:this={stage} class={["stage", { moving: picked }]}>
-    <Room desk={places.desk} {rack} {view} {lifted} onpick={open}>
-      <div class="index">
-        <Accordion rows={[...ROWS]} open={view} ontoggle={(value) => (view = value as View)}>
+  <div bind:this={room} class="room">
+    <Room desk={places.desk} closet={rack} {view} near={picked} onpick={open}>
+      <div class={["index", { away: picked }]} inert={!!picked}>
+        <Accordion rows={[...ROWS]} open={view} ontoggle={(value) => ((view = value as View), (all = false))}>
           {#snippet panel(row)}
             {const items = $derived(things[row.value])}
-            <ul>
-              {#each items.slice(0, MOST) as item, i (item._id)}
+            <ul class={{ every: all && items.length > MOST }}>
+              {#each items.slice(0, all ? undefined : MOST) as item, i (item._id)}
                 <li class="line" style:--i={i}>
                   <button onclick={() => open(item._id)}>{item.name}</button>
                 </li>
               {/each}
-              {#if items.length > 0}
-                <li class="line all" style:--i={Math.min(items.length, MOST)}>
-                  <button onclick={() => open(items[0]._id)}>Scroll through all {items.length}</button>
+              {#if items.length > MOST}
+                <li class="line all" style:--i={all ? items.length : MOST}>
+                  <button onclick={() => (all = !all)}>{all ? "Show fewer" : `All ${items.length} things`}</button>
                 </li>
-              {:else if query.data}
+              {:else if query.data && !items.length}
                 <li class="line">Nothing here yet</li>
               {/if}
             </ul>
@@ -122,26 +94,13 @@
 </main>
 
 {#if picked}
-  <Feed
-    bind:this={feed}
-    items={picked.items}
-    start={picked.start}
-    place={view}
-    {locate}
-    {follow}
-    onclose={() => history.back()}
-    ondone={done}
-  />
+  <Feed items={[...things.desk, ...things.closet]} start={picked} onmove={(id) => (latest = id)} onclose={() => history.back()} ondone={settle} />
 {/if}
 
 <style>
-  .stage {
+  .room {
     position: absolute;
     inset: 0;
-    transform-origin: 0 0;
-  }
-  .moving {
-    will-change: transform;
   }
   .index {
     --size: clamp(54px, 7.2vw, 82px);
@@ -154,7 +113,7 @@
   .index {
     transition: opacity 260ms linear 240ms;
   }
-  .moving .index {
+  .index.away {
     opacity: 0;
     transition: opacity 200ms linear;
   }
@@ -166,6 +125,10 @@
     font-weight: 500;
     line-height: 1.16;
     letter-spacing: -0.01em;
+  }
+  .every {
+    font-size: clamp(18px, 1.55vw, 22px);
+    line-height: 1.3;
   }
   li button {
     pointer-events: auto;
@@ -195,6 +158,9 @@
       display: flex;
       flex-wrap: wrap;
       column-gap: 18px;
+    }
+    .every {
+      font-size: 20px;
     }
     li button {
       min-height: 36px;

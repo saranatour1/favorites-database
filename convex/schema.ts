@@ -10,6 +10,8 @@ export default defineSchema({
     category: vCategory,
     spot: vSpot,
     parts: vParts,
+    link: v.optional(v.string()), // The maker's page.
+    stand: v.optional(v.array(v.number())), // Where it stands on the desk.
 
     // Private. `listPublic` in items.ts must never return anything below.
     status: vStatus,
