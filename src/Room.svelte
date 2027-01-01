@@ -58,12 +58,29 @@
   }
   const goal = $derived(scene && desk.length ? (spot ? closeUp(spot) : whole) : null);
 
-  const between = (a: Camera, b: Camera, t: number): Camera => ({
-    eye: a.eye.map((v, i) => mix(v, b.eye[i], t)) as Vec,
-    look: a.look.map((v, i) => mix(v, b.look[i], t)) as Vec,
-    fov: mix(a.fov, b.fov, t),
-    shift: [mix(a.shift[0], b.shift[0], t), mix(a.shift[1], b.shift[1], t)],
-  });
+  const flat = ({ eye, look, fov, shift }: Camera) => [...eye, ...look, fov, ...shift];
+  const aimed = ([ex, ey, ez, lx, ly, lz, fov, sx, sy]: number[]): Camera => ({ eye: [ex, ey, ez], look: [lx, ly, lz], fov, shift: [sx, sy] });
+
+  function along({ from, to, speed, rise, ms }: Trip, t: number) {
+    const carry = t - t ** 3 * (6 - t * (8 - t * 3));
+    const at = from.map((v, i) => mix(v, to[i], smooth(t)) + speed[i] * ms * carry);
+    const up = Math.sin(Math.PI * smooth(t));
+    return at.map((v, i) => v + (rise[i] ?? 0) * up);
+  }
+
+  function clearance(from: Vec, to: Vec) {
+    const solid = [...desk, ...closet].map(({ thing }) => {
+      const points = bounds(scene!.load(thing.id, thing.parts), thing);
+      return [0, 1, 2].map((i) => [Math.min(...points.map((p) => p[i])) - 7, Math.max(...points.map((p) => p[i])) + 7]);
+    });
+    const bumps = (up: number) =>
+      [0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85].filter((s) => {
+        const at = from.map((v, i) => mix(v, to[i], s) + [0, 1, 0.3][i] * up * Math.sin(Math.PI * s));
+        return solid.some((box) => box.every(([low, high], i) => at[i] > low && at[i] < high));
+      }).length;
+    const heights = [0, 5, 10, 15, 20, 30, 40, 50];
+    return heights.reduce((best, up) => (bumps(up) < bumps(best) ? up : best));
+  }
   const shadeFor = (camera: Camera, one: Spot | undefined, dim: number): Shade => {
     if (!one || (near && unsaid(one))) return { spare: [0.5, 0.5, 1, 1], dim: 0, soft: 0.3 };
     const { left, right, top, bottom } = outline(bounds(scene!.load(one.thing.id, one.thing.parts), one.thing), camera, width / height);
@@ -74,7 +91,10 @@
   const smooth = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
 
   let frame = 0;
-  let trip: { from: Camera; to: Camera; rise: number; look: Look; open: [number, number]; shade: [Shade, Shade]; began: number; ms: number } | null = null;
+  type Trip = { from: number[]; to: number[]; speed: number[]; rise: number[]; look: Look; open: [number, number]; shade: [Shade, Shade]; began: number; ms: number };
+  let trip: Trip | null = null;
+  let pace = { at: 0, speed: Array<number>(9).fill(0) };
+  let beam: { from: number; to: number; began: number } | null = null;
   let glance: { shade: [Shade, Shade]; began: number } | null = null;
   let camera: Camera | null = null;
   let open = 0;
@@ -86,9 +106,10 @@
     if (!scene || !camera) return;
     if (trip) {
       const t = Math.min((now - trip.began) / trip.ms, 1);
-      camera = between(trip.from, trip.to, smooth(t));
-      const lift = Math.sin(Math.PI * smooth(t)) * trip.rise;
-      camera.eye = camera.eye.map((v, i) => v + [0, 0.45, 0.9][i] * lift) as Vec;
+      const next = along(trip, t);
+      const last = flat(camera);
+      if (now > pace.at) pace = { at: now, speed: next.map((v, i) => (v - last[i]) / (now - pace.at)) };
+      camera = aimed(next);
       open = mix(trip.open[0], trip.open[1], smooth(clamp(trip.open[1] ? t * 1.6 : t * 1.6 - 0.6, 0, 1)));
       scene.shade = blend(trip.shade, smooth(t));
       if (t === 1) arrive();
@@ -101,6 +122,13 @@
       const t = Math.min((now - glance.began) / 260, 1);
       scene.shade = blend(glance.shade, smooth(t));
       if (t === 1) glance = null;
+      compose();
+      wake();
+    }
+    if (beam) {
+      const t = Math.min((now - beam.began) / 160, 1);
+      scene.lift = mix(beam.from, beam.to, t);
+      if (t === 1) beam = null;
       compose();
       wake();
     }
@@ -124,6 +152,8 @@
   function arrive() {
     trip = null;
     arrived = true;
+    leaving.clear();
+    pace.speed.fill(0);
     if (near && follow) tick().then(() => stage.querySelector<HTMLElement>("a.marker")?.focus({ preventScroll: true }));
   }
 
@@ -140,14 +170,13 @@
     const layer = (name: "back" | "front") => (shown ? scene!.show(name) : scene!.draw(things, camera!, look, name));
     scene.clear();
     layer("back");
-    const tag = canDrawHtml && marked?.whole;
-    if (canDrawHtml && !(tag && near)) scene.showPage(shown ? "back" : undefined);
+    if (canDrawHtml && !(marked && near)) scene.showPage(shown ? "back" : undefined);
     else if (back) {
       back.getContext("2d", { alpha: false })!.drawImage(scene.canvas, 0, 0);
       scene.clear();
     }
     layer("front");
-    if (tag) scene.showPage(undefined, tag, scene.canvas.width / width);
+    if (canDrawHtml) for (const tag of [marked?.whole, ...leaving]) if (tag) scene.showPage(undefined, tag, scene.canvas.width / width);
   }
 
   const density = () => Math.min(devicePixelRatio, 2, 2600 / width);
@@ -190,21 +219,26 @@
       const moved = camera && size === latest;
       latest = size;
       hovered = null;
-      glance = null;
+      glance = beam = null;
+      scene!.lift = 0;
       shown = false;
       scene!.restart();
       const shade = shadeFor(to, spot, 0.78);
       if (moved && !calm) {
         const far = Math.hypot(...to.look.map((v, i) => v - camera!.look[i]));
         const crossing = doors !== open;
+        const began = trip ? pace.at : performance.now();
+        const rise = crossing ? [0, 0.45, 0.9].map((v) => v * clamp(far * 0.35, 0, 70)) : [0, 1, 0.3].map((v) => v * (near ? clearance(camera!.eye, to.eye) : 0));
+        if (!trip) pace = { at: began, speed: pace.speed.map(() => 0) };
         trip = {
-          from: camera!,
-          to,
-          rise: near ? clamp(far * 0.35, 0, 70) : 0,
+          from: flat(camera!),
+          to: flat(to),
+          speed: [...pace.speed],
+          rise,
           look: crossing ? LOOKS.both : LOOKS[doors ? "closet" : "desk"],
           open: [open, doors],
           shade: fading(shade),
-          began: performance.now(),
+          began,
           ms: crossing ? 1700 : clamp(700 + far * 5, 800, 1200),
         };
         arrived = false;
@@ -228,6 +262,24 @@
       wake();
     });
   });
+  $effect(() => {
+    const one = arrived && near && hovered !== near && spots.find(({ item }) => item._id === hovered);
+    untrack(() => {
+      if (!scene || !camera || trip || (!one && !scene.lift)) return;
+      if (one) scene.glow(stuff(), camera, one.thing.id);
+      beam = { from: one ? 0 : scene.lift, to: one ? 1 : 0, began: performance.now() - (calm ? 1000 : 0) };
+      wake();
+    });
+  });
+
+  const leaving = new Set<Record<"left" | "top" | "width" | "height", number>>();
+  function leave(node: HTMLElement) {
+    if (calm) return { duration: 0 };
+    const [left, top, width, height] = [node.style.left, node.style.top, node.style.width, node.style.height].map(parseFloat);
+    const box = { left, top, width, height };
+    leaving.add(box);
+    return { duration: 200, css: (t: number) => `opacity:${t}`, tick: (t: number) => void (t === 0 && leaving.delete(box)) };
+  }
   let latest = "";
   let follow = false;
 
@@ -312,29 +364,27 @@
     ...furniture(near && rackOf(near) >= 0 ? 1 : 0).map((thing) => ({ thing, parts: thing.parts() })),
   ];
 
-  function under(event: PointerEvent | MouseEvent) {
-    if (!camera || (event.target as Element).closest("button, a")) return null;
-    const [x, y] = [event.clientX / width, event.clientY / height];
-    const solid = solids();
-    for (const [dx, dy] of [[0, 0], [12, 0], [-12, 0], [0, 12], [0, -12], [9, 9], [-9, 9], [9, -9], [-9, -9]]) {
-      const hit = pick(solid, camera, width / height, x + dx / width, y + dy / height);
-      const found = spots.find(({ thing }) => thing.id === hit);
-      if (found) return found.item._id;
-    }
-    return null;
+  function under({ clientX: x, clientY: y, target }: MouseEvent, reach: number) {
+    if (!scene || !camera || (target as Element).closest("button, a")) return null;
+    const hit = scene.at(stuff(), camera, { x, y, width, height }, reach);
+    return spots.find(({ thing }) => thing.id === hit)?.item._id ?? null;
+  }
+  let looking = 0;
+  function look(event: PointerEvent) {
+    if (event.pointerType !== "mouse") return;
+    cancelAnimationFrame(looking);
+    looking = requestAnimationFrame(() => (hovered = under(event, 8)));
   }
   function choose(event: MouseEvent) {
-    if ((event.target as Element).closest("button, a")) return;
-    const id = under(event);
-    if (!near) go(id);
-    else if (id !== near) go(null);
+    if (event.detail > 1 || (event.target as Element).closest("button, a")) return;
+    go(under(event, (event as PointerEvent).pointerType === "mouse" ? 10 : 22));
   }
 </script>
 
 {#snippet marker()}
   {#if marked}
     {#key `${marked.item._id} ${!!near}`}
-      <div class={["label", marked.side, { glance: !near }]} style={px(marked.whole)}>
+      <div class={["label", marked.side, { glance: !near }]} style={px(marked.whole)} out:leave>
         <i class="line" style="left:{marked.line.x}px;top:{marked.line.y}px;width:{marked.line.long}px;rotate:{marked.line.turn}rad"></i>
         <i class="dot" style="left:{marked.line.x}px;top:{marked.line.y}px"></i>
         <svelte:element
@@ -379,7 +429,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div
   bind:this={stage}
-  class={["stage", { over: hovered }]}
+  class={["stage", { over: hovered && hovered !== near }]}
   bind:clientWidth={width}
   bind:clientHeight={height}
   onclick={choose}
@@ -387,8 +437,11 @@
   onpointerdown={(event) => (touch = event.pointerType === "mouse" || !event.isPrimary ? null : { x: event.clientX, y: event.clientY })}
   onpointerup={lift}
   onpointercancel={() => (touch = null)}
-  onpointermove={(event) => event.pointerType === "mouse" && arrived && (hovered = near ? null : under(event))}
-  onpointerleave={() => (hovered = null)}
+  onpointermove={look}
+  onpointerleave={() => {
+    cancelAnimationFrame(looking);
+    hovered = null;
+  }}
 >
   {#if failed}
     <div class="page">{@render words()}</div>

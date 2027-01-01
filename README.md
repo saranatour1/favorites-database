@@ -14,9 +14,9 @@ Anyone can look. Only someone with access to the Convex project can add or chang
 
 ## Looking around
 
-- Click a thing and the camera glides into it. A small marker says what it is, and it's a link if the item has one.
+- Click a thing and the camera glides into it. From there, click anything else you can see to go straight to it. A small marker says what it is, and it's a link if the item has one.
 - Scroll, swipe, or press the arrow keys or j and k to glide to the next thing. The closet comes after the desk.
-- Press Escape or click away to see the whole desk again.
+- Press Escape or click the wall, the desk or the floor to see the whole desk again.
 
 ## Tables
 

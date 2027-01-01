@@ -37,6 +37,8 @@ const TONE = `
 uniform vec4 spare;
 uniform float dim;
 uniform float soft;
+uniform sampler2D glow;
+uniform float lift;
 float grain(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 vec3 tone(vec3 c) {
   c *= .86;
@@ -44,7 +46,9 @@ vec3 tone(vec3 c) {
   return pow(clamp(c, 0., 1.), vec3(1. / 2.2));
 }
 vec3 print(vec3 c, vec2 at) {
-  c *= 1. - dim * smoothstep(0., 1., length(max(abs(at - spare.xy) - spare.zw * .6, 0.)) / soft);
+  float light = 1. - dim * smoothstep(0., 1., length(max(abs(at - spare.xy) - spare.zw * .6, 0.)) / soft);
+  if (lift > 0.) light += .48 * lift * texture(glow, at / vec2(textureSize(glow, 0) * 2)).r;
+  c *= light;
   return max(tone(c) + (grain(at) - .5) * .022, 0.);
 }`;
 
@@ -247,6 +251,17 @@ void main() {
   pixel = vec4(whole ? print(shade, gl_FragCoord.xy) : shade, 1.);
 }`;
 
+const TRACE_VERTEX = `#version 300 es
+layout(location=0) in vec3 position;
+uniform mat4 model;
+uniform mat4 camera;
+void main() { gl_Position = camera * model * vec4(position, 1.); }`;
+const TRACE_FRAGMENT = `#version 300 es
+precision highp float;
+uniform float code;
+out vec4 pixel;
+void main() { pixel = vec4(code); }`;
+
 const QUAD_VERTEX = `#version 300 es
 void main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4. - 1., 0., 1.); }`;
 const ADD_FRAGMENT = `#version 300 es
@@ -314,7 +329,7 @@ function passes() {
 type Loaded = Mesh & { array: WebGLVertexArrayObject; buffer: WebGLBuffer };
 type Film = { frame: WebGLFramebuffer; image: WebGLTexture; depth: WebGLRenderbuffer | null; size: string };
 const SHADOW_SIZE = 2048;
-const NAMES = ["lamp", "reach", "model", "camera", "nudge", "eye", "pass", "sunny", "kind", "self", "depths", "blocked", "image", "count", "wall", "spare", "dim", "soft"] as const;
+const NAMES = ["lamp", "reach", "model", "camera", "nudge", "eye", "pass", "sunny", "kind", "self", "depths", "blocked", "image", "count", "wall", "spare", "dim", "soft", "glow", "lift", "code"] as const;
 type Program = { program: WebGLProgram; at: Record<(typeof NAMES)[number], WebGLUniformLocation | null> };
 
 type Layer = "back" | "front";
@@ -326,6 +341,8 @@ export class Scene {
   private add: Program;
   private develop: Program;
   private print: Program;
+  private trace: Program;
+  private traced: Record<string, Film> = {};
   private page: { image: WebGLTexture; size: string } | null = null;
   private meshes = new Map<string, Loaded>();
   private shadow: WebGLFramebuffer;
@@ -335,6 +352,7 @@ export class Scene {
   private done = 0;
   private copy: WebGLFramebuffer | null = null;
   readonly canRefine: boolean;
+  lift = 0;
   shade: Shade = { spare: [0, 0, 1, 1], dim: 0, soft: 0.3 };
 
   constructor(readonly canvas: HTMLCanvasElement) {
@@ -347,6 +365,11 @@ export class Scene {
     const counted = (shader: string) => shader.replaceAll("PASSES", String(this.light.length));
     this.develop = link(gl, QUAD_VERTEX, counted(DEVELOP_FRAGMENT));
     this.print = link(gl, QUAD_VERTEX, counted(PAGE_FRAGMENT));
+    this.trace = link(gl, TRACE_VERTEX, TRACE_FRAGMENT);
+    for (const { program, at } of [this.solid, this.develop]) {
+      gl.useProgram(program);
+      gl.uniform1i(at.glow, 4);
+    }
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     this.canRefine = !!gl.getExtension("EXT_color_buffer_float") || !!gl.getExtension("EXT_color_buffer_half_float");
     this.shadow = gl.createFramebuffer();
@@ -462,6 +485,7 @@ export class Scene {
     this.gl.uniform4f(at.spare, x * w, (1 - y) * h, wide * w, tall * h);
     this.gl.uniform1f(at.dim, this.shade.dim);
     this.gl.uniform1f(at.soft, h * this.shade.soft);
+    this.gl.uniform1f(at.lift, this.lift);
   }
 
   clear() {
@@ -488,6 +512,80 @@ export class Scene {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.bindTexture(gl.TEXTURE_2D, this.page.image);
     (gl as unknown as HtmlInCanvas).texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, element, { width, height });
+  }
+
+  glow(things: Thing[], camera: Camera, id: string) {
+    const gl = this.gl;
+    const [w, h] = [Math.ceil(this.canvas.width / 2), Math.ceil(this.canvas.height / 2)];
+    const film = this.outlines("glow", w, h);
+    gl.viewport(0, 0, w, h);
+    this.follow(things, camera, this.canvas.width / this.canvas.height, (thing) => (thing.id === id ? 1 : 0));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, film.image);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
+  at(things: Thing[], camera: Camera, { x, y, width, height }: { x: number; y: number; width: number; height: number }, reach: number) {
+    const gl = this.gl;
+    const side = reach * 2 + 1;
+    this.outlines("touch", side, side);
+    gl.viewport(reach - Math.round(x), reach + 1 + Math.round(y) - height, width, height);
+    this.follow(things, camera, width / height, (_, i) => (i + 1) / 255);
+    const codes = new Uint8Array(side * side * 4);
+    gl.readPixels(0, 0, side, side, gl.RGBA, gl.UNSIGNED_BYTE, codes);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    let best = { far: reach * reach + 1, id: null as string | null };
+    for (let i = 0; i < side * side; i++) {
+      const thing = things[codes[i * 4] - 1];
+      const far = ((i % side) - reach) ** 2 + (Math.floor(i / side) - reach) ** 2;
+      if (thing && !thing.id.startsWith("furniture") && far < best.far) best = { far, id: thing.id };
+    }
+    return best.id;
+  }
+
+  private follow(things: Thing[], camera: Camera, aspect: number, code: (thing: Thing, i: number) => number) {
+    const gl = this.gl;
+    const { program, at } = this.trace;
+    const lens = project(camera, aspect);
+    this.clear();
+    gl.useProgram(program);
+    gl.uniformMatrix4fv(at.camera, false, lens);
+    things.forEach((thing, i) => {
+      const mesh = this.load(thing.id, thing.parts) as Loaded;
+      const model = stand(thing);
+      if (hidden(mesh, model, lens)) return;
+      gl.uniformMatrix4fv(at.model, false, model);
+      gl.uniform1f(at.code, code(thing, i));
+      gl.bindVertexArray(mesh.array);
+      gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+    });
+  }
+
+  private outlines(name: string, w: number, h: number) {
+    const gl = this.gl;
+    const size = `${w}x${h}`;
+    let film = this.traced[name];
+    if (film?.size !== size) {
+      if (film) {
+        gl.deleteFramebuffer(film.frame);
+        gl.deleteTexture(film.image);
+        gl.deleteRenderbuffer(film.depth);
+      }
+      film = this.traced[name] = { frame: gl.createFramebuffer(), image: gl.createTexture(), depth: gl.createRenderbuffer(), size };
+      gl.bindTexture(gl.TEXTURE_2D, film.image);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, film.frame);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, film.image, 0);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, film.depth);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, film.depth);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, film.frame);
+    return film;
   }
 
   showPage(lit?: Layer, part?: { left: number; top: number; width: number; height: number }, scale = 1) {
