@@ -15,6 +15,7 @@ describe("checkParts", () => {
       { ...box, shape: "sphere", finish: "glow" },
       { ...box, shape: "torus", color: "#ABCDEF" },
       { ...box, shape: "extrude", points: triangle },
+      { ...box, shape: "extrude", points: triangle, bend: 3 },
       { ...box, shape: "lathe", points: [[0, 0], [1, 1]] },
       { ...box, shape: "shell", points: dome, holes: [[0, 0, 0.5]] },
     ];
@@ -43,6 +44,8 @@ describe("checkParts", () => {
     ["unknown finish", { finish: "glossy" as never }, '"finish" must be one of: matte'],
     ["color in a list", { color: ["#a1b2c3"] as never }, '"color"'],
     ["shell that turns back", { shape: "shell", points: [...dome].reverse() }, "every point"],
+    ["bend on a box", { bend: 3 }, "only for extrude"],
+    ["bend that is too tight", { shape: "extrude", points: triangle, size: [20, 1, 1], bend: 2 }, "fit around it once"],
     ["holes in a box", { holes: [[0, 0, 1]] }, "only for shell"],
     ["points on a box", { points: triangle }, "only for extrude, lathe"],
     ["points that are text", { shape: "extrude", points: [["a", "b"], ...triangle] as never }, "every point"],

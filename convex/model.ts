@@ -46,6 +46,7 @@ export const vPart = v.object({
   finish: v.optional(vFinish),
   round: v.optional(v.number()),
   taper: v.optional(v.number()),
+  bend: v.optional(v.number()),
   points: v.optional(v.array(v.array(v.number()))),
   holes: v.optional(v.array(v.array(v.number()))),
 });
@@ -109,6 +110,9 @@ export function checkParts(parts: Part[]) {
       }
     } else if (part.points !== undefined) {
       fail(`${where}: "points" is only for extrude, lathe and shell.`);
+    }
+    if (part.bend !== undefined && (part.shape !== "extrude" || !inRange(part.bend, Math.max(0.5, part.size[0] / 6.2), LIMITS.cm))) {
+      fail(`${where}: "bend" is a radius in cm, only for extrude, and the shape must fit around it once.`);
     }
     const holes = part.holes ?? [];
     if (part.holes !== undefined && part.shape !== "shell") fail(`${where}: "holes" is only for shell.`);

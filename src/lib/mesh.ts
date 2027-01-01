@@ -53,6 +53,36 @@ export function buildMesh(parts: Part[]): Mesh {
   return { data, count, min, max };
 }
 
+/** Wraps flat triangles around an upright cylinder, cut into strips so they follow the curve. */
+function wrap(radius: number, width: number, emit: Emit): Emit {
+  const strip = Math.max(radius * 0.09, width / 96);
+  const corners: number[][] = [];
+  const cut = (shape: number[][], x: number, keep: 1 | -1) =>
+    shape.flatMap((p, i) => {
+      const q = shape[(i + 1) % shape.length];
+      const [a, b] = [(p[0] - x) * keep, (q[0] - x) * keep];
+      const t = a / (a - b);
+      return [...(a >= 0 ? [p] : []), ...(a * b < 0 ? [p.map((v, k) => v + (q[k] - v) * t)] : [])];
+    });
+  return (...corner) => {
+    corners.push(corner);
+    if (corners.length < 3) return;
+    const flat = corners.splice(0);
+    const along = flat.map((p) => p[0]);
+    const first = Math.floor(Math.min(...along) / strip + 1e-6);
+    const last = Math.max(Math.ceil(Math.max(...along) / strip - 1e-6), first + 1);
+    for (let i = first; i < last; i++) {
+      const piece = cut(cut(flat, i * strip, 1), (i + 1) * strip, -1);
+      for (let k = 1; k < piece.length - 1; k++) {
+        for (const [x, y, z, nx, ny, nz] of [piece[0], piece[k], piece[k + 1]]) {
+          const [s, c] = [Math.sin(x / radius), Math.cos(x / radius)];
+          emit((radius + z) * s, y, (radius + z) * c - radius, nx * c + nz * s, ny, nz * c - nx * s);
+        }
+      }
+    }
+  };
+}
+
 export function rotation([rx, ry, rz]: number[]) {
   const [sx, cx, sy, cy, sz, cz] = [rx, ry, rz].flatMap((d) => {
     const a = (d * Math.PI) / 180;
@@ -91,9 +121,9 @@ const SHAPES: Record<Part["shape"], (part: Part, emit: Emit) => void> = {
     prism(outline, h, bevel, (x, y, z, nx, ny, nz) => emit(x, z, -y, nx, nz, -ny));
   },
 
-  extrude({ size: [w, h, d], points = [] }, emit) {
+  extrude({ size: [w, h, d], points = [], bend }, emit) {
     const outline = curve(points.map(([x, y]): Vec2 => [x * w, y * h]), true);
-    prism(outline, d, Math.min(d * 0.46, Math.min(w, h) * 0.07, 2.5), emit);
+    prism(outline, d, Math.min(d * 0.46, Math.min(w, h) * 0.07, 2.5), bend ? wrap(bend, w, emit) : emit);
   },
 
   cylinder({ size: [w, h, d], taper = 1 }, emit) {

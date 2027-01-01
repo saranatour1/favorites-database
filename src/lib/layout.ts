@@ -85,13 +85,13 @@ export function arrange(items: Item[]): { desk: Spot[]; closet: ClosetPage[] } {
   const desk: Spot[] = [];
   const onDesk = items.filter((item) => item.spot === "desk").map((item) => ({ item, ...size(item, FRONT) }));
   onDesk.sort((a, b) => b.h - a.h);
-  const pick = (low: number, high: number) => onDesk.filter(({ h }) => h > low && h <= high);
   const just = (list: typeof onDesk) => list.map(({ item }) => item);
   // Tall things stand at the back, then what stands up, then what lies flat on the mat.
-  let left = row(just(pick(20, Infinity)), { x: -3, width: DESK.width + 6, maxW: 62, maxH: 66, y: 0, z: 20, most: 4, apart: 1 }, desk);
-  const upright = just(pick(5.5, 20).sort((a, b) => a.w - b.w));
-  left = [...left, ...row(upright, { x: 12, width: DESK.width - 20, maxW: 46, maxH: 21, y: 0, z: 45, most: 8 }, desk)];
-  const flat = pick(0, 5.5).sort((a, b) => b.w * b.h - a.w * a.h);
+  const back = onDesk.filter(({ w, h }) => h > 20 && w > 14);
+  let left = row(just(back), { x: -3, width: DESK.width + 6, maxW: 62, maxH: 66, y: 0, z: 20, most: 4, apart: 1 }, desk);
+  const upright = just(onDesk.filter((thing) => thing.h > 5.5 && !back.includes(thing)).sort((a, b) => a.w - b.w));
+  left = [...left, ...row(upright, { x: 12, width: DESK.width - 20, maxW: 46, maxH: 32, y: 0, z: 45, most: 8 }, desk)];
+  const flat = onDesk.filter(({ h }) => h <= 5.5).sort((a, b) => b.w * b.h - a.w * a.h);
   // The desk is deeper on the right, so the widest thing too many goes there.
   const aside = flat.length > 5 ? flat.reduce((a, b) => (b.w > a.w ? b : a)) : null;
   const near = just(flat.filter((thing) => thing !== aside));
