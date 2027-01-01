@@ -7,14 +7,20 @@ Anyone can look. Only someone with the owner's API key can add or change things,
 ## How it works
 
 - The site is Svelte and Tailwind, built with Vite. Convex holds the data and can serve the site too.
-- An item is a name, a short summary, a category, a spot (desk or closet), an optional link to the product and a list of simple 3D parts. There are no model files or product photos to load.
+- An item is a name, a category, a spot (desk or closet), an optional link to the product and a list of simple 3D parts. There are no model files or product photos to load.
 - To add something, show your agent a photo or describe the thing. The agent writes the 3D parts itself and sends only those and the text. Photos stay with the agent, and Convex has nowhere to put them.
 - A new item is a private draft. It appears on the site after the agent calls `set_visibility`.
-- In browsers that support HTML in Canvas, the site draws the card captions and the text in the room into the canvas. Other browsers show the same text as normal HTML.
+- In browsers that support HTML in Canvas, the text in the room, such as the heading and the marker next to a thing, is drawn into the canvas. Other browsers show the same text as normal HTML.
+
+## Looking around
+
+- Click a thing and the camera glides into it. A small marker says what it is, and it's a link if the item has one.
+- Scroll, swipe, or press the arrow keys or j and k to glide to the next thing. The closet comes after the desk.
+- Press Escape or click away to see the whole desk again.
 
 ## Tables
 
-- `items`: name, summary, spot, link, place on the desk, status and the id of its category
+- `items`: name, spot, link, place on the desk, status and the id of its category
 - `categories`: one row per category name
 - `models`: the 3D parts of each item
 
@@ -86,7 +92,7 @@ Links have to be plain `https` addresses. Anything with a `?` or `#` is refused,
 
 ## Privacy
 
-For every published item, the name, summary, category, spot, link, 3D parts and id are public. Drafts can only be read with the key, or by people with access to the Convex project.
+For every published item, the name, category, spot, link, 3D parts and id are public. Drafts can only be read with the key, or by people with access to the Convex project.
 
 - Anything public can be read, copied and kept by anyone. Taking an item off the site doesn't remove copies that others made.
 - The agent is told to leave out names, places and serial numbers, but it can miss something. Read each draft before you publish it.

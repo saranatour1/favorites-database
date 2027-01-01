@@ -1,6 +1,6 @@
 import { LIMITS } from "./model";
 
-export const PRIVACY_GUIDE = `Privacy: names and summaries are public, so keep them general. Say "a navy hoodie", not the shop, team, school, event or city on it. Never include serial numbers, names, addresses, labels, prices, dates, places, languages that hint at a region, or anything about the room.`;
+export const PRIVACY_GUIDE = `Privacy: names are public, so keep them general. Say "a navy hoodie", not the shop, team, school, event or city on it. Never include serial numbers, names, addresses, labels, prices, dates, places, languages that hint at a region, or anything about the room.`;
 
 export const PLACE_GUIDE = `category is a plain word such as technology, home, clothes, shoes, bag or book. Use one that list_items already shows when it fits, as a new word makes a new category. In the closet, clothes hang on the rail and shoes stand under them. link (optional) is the maker's own page for it, a plain https address with no ? or #, and never a page for one country if there's a global one. stand (optional) is { x, z, turn }: its middle in cm from the left and back edges of the desk, and degrees turned. Without it, the item gets the first free space.`;
 

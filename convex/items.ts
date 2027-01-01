@@ -42,9 +42,9 @@ export const listPublic = query({
   handler: async (ctx) => {
     const items = await withStatus(ctx, "public").take(MAX_ITEMS);
     return await Promise.all(
-      items.map(async ({ _id, name, summary, categoryId, spot, link, stand }) => {
+      items.map(async ({ _id, name, categoryId, spot, link, stand }) => {
         const [category, { parts }] = await Promise.all([ctx.db.get("categories", categoryId), modelOf(ctx, _id)]);
-        return { _id, name, summary, category: category!.name, spot, link, stand, parts };
+        return { _id, name, category: category!.name, spot, link, stand, parts };
       }),
     );
   },

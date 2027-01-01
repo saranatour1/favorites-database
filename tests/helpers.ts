@@ -18,7 +18,6 @@ export const box: Part = { shape: "box", at: [0, 5, 0], size: [10, 10, 10], colo
 
 export const thing = {
   name: "Small computer",
-  summary: "A plain grey box.",
   category: "technology",
   spot: "desk" as const,
   parts: [box],

@@ -18,10 +18,9 @@ type Matrix = Float32Array;
 
 export type Camera = { eye: Vec; look: Vec; fov: number; shift: [number, number] };
 export type Thing = { id: string; parts: () => Part[]; at: Vec; yaw?: number; scale?: number; seed?: number };
-export type Look = { studio: boolean; centre: Vec; radius: number };
+export type Look = { centre: Vec; radius: number };
 
 const SUN = unit([-0.6, 0.5, 0.62]);
-const LAMP = unit([-0.55, 0.78, 0.5]);
 
 const COMMON = `#version 300 es
 precision highp float;
@@ -78,7 +77,6 @@ in vec4 vColor;
 uniform vec3 eye;
 uniform vec4 pass;
 uniform bool sunny;
-uniform bool studio;
 uniform int kind;
 uniform vec2 self;
 uniform sampler2D depths;
@@ -86,7 +84,6 @@ uniform mediump sampler2DShadow blocked;
 out vec4 pixel;
 ${TONE}
 const vec3 SUN = vec3(${SUN.join()});
-const vec3 LAMP = vec3(${LAMP.join()});
 
 float speck(vec3 p) {
   vec3 i = floor(p), f = p - i;
@@ -129,20 +126,17 @@ float window(vec3 p, vec3 anchor, vec2 size) {
   return frame.x * frame.y * open.x * open.y;
 }
 float beam(vec3 p) {
-  if (studio) { float r = length(p.xz - reach.xz) / reach.w; return exp(-r * r * .42); }
   return max(window(p, vec3(-52., 88., 20.), vec2(74., 62.)), window(p, vec3(262., 104., 50.), vec2(70., 78.)));
 }
 
 vec3 room(vec3 r, float blur) {
-  vec3 key = studio ? LAMP : SUN;
-  vec3 across = normalize(cross(vec3(0., 1., 0.), key)), along = cross(key, across);
+  vec3 across = normalize(cross(vec3(0., 1., 0.), SUN)), along = cross(SUN, across);
   vec3 c = mix(mix(vec3(.13, .07, .05), vec3(.20, .15, .12), smoothstep(.1, -.7, r.y)), vec3(.24, .16, .13), smoothstep(-.1, .9, r.y));
-  if (studio) c *= .34;
   vec2 w = vec2(dot(r, across), dot(r, along));
   vec2 pane = smoothstep(vec2(.3, .44) + blur, vec2(.3, .44) - blur, abs(w));
   float bars = mix(smoothstep(.0, .05, abs(w.x)) * smoothstep(.0, .05, abs(w.y)), 1., min(blur * 5., 1.));
-  c += vec3(2.5, 1.9, 1.3) * pane.x * pane.y * bars * step(0., dot(r, key));
-  c += vec3(.5, .24, .13) * smoothstep(.34 + blur, .1 - blur * .3, abs(r.x - .86)) * smoothstep(-.6, .2, r.y) * (studio ? .8 : 1.);
+  c += vec3(2.5, 1.9, 1.3) * pane.x * pane.y * bars * step(0., dot(r, SUN));
+  c += vec3(.5, .24, .13) * smoothstep(.34 + blur, .1 - blur * .3, abs(r.x - .86)) * smoothstep(-.6, .2, r.y);
   return c;
 }
 
@@ -165,7 +159,7 @@ void main() {
   vec3 base = pow(vColor.rgb, vec3(2.2));
   float finish = vColor.a, near = length(fwidth(vPlace));
   float fine = clamp(1.4 - near * 9., 0., 1.);
-  float shine = 0., veil = 1.;
+  float shine = 0.;
   if (kind == 1) {
     float a = cloud(vec3(vWorld.xy * .035, 1.)), b = cloud(vec3(vWorld.xy * vec2(.22, .3), 4.));
     base = mix(vec3(.27, .066, .032), vec3(.42, .125, .064), a) * (.86 + b * .28);
@@ -184,14 +178,6 @@ void main() {
     base *= mix(.2, 1., smoothstep(7.5, 7.25, gap));
     n = normalize(n + vec3((vein - .5) * .1, 0., 0.));
     shine = .5;
-  } else if (kind == 3) {
-    vec3 q = vWorld / reach.w;
-    float a = cloud(q * 3.1), b = cloud(q * vec3(9., 1., 15.)), c = cloud(q * 46.);
-    base = mix(vec3(.030, .024, .019), vec3(.088, .070, .052), a * .6 + b * .5) * (.8 + c * .4);
-    base += vec3(.05, .04, .03) * smoothstep(.02, .0, abs(cloud(q * vec3(.7, 1., 1.9) + 11.) - .56)) * .16;
-    n = normalize(n + vec3(cloud(q * 24.) - .5, 0., cloud(q * 24. + 40.) - .5) * .34);
-    veil = smoothstep(4.6, 1.2, length(q.xz - reach.xz / reach.w));
-    shine = .25;
   } else {
     float patchy = speck(vPlace * .55) * .6 + speck(vPlace * 1.7) * .4 - .5;
     vec3 rough = vec3(speck(vPlace * 9.), speck(vPlace * 9. + 40.), speck(vPlace * 9. + 80.)) - .5;
@@ -219,10 +205,9 @@ void main() {
     open = whole ? lit(at, grain(gl_FragCoord.xy) * 6.28) : clear(at);
     if (whole || sunny) open *= beam(vWorld);
   }
-  vec3 sky = studio ? mix(vec3(.012, .009, .007), vec3(.05, .042, .036), n.y * .5 + .5) * beam(vWorld)
-                    : mix(vec3(.13, .07, .045), vec3(.20, .165, .15), n.y * .5 + .5) + vec3(.10, .09, .085) * max(-n.x, 0.);
-  vec3 light = whole ? sky + (studio ? vec3(3.3, 2.5, 1.65) : vec3(2.7, 2.04, 1.38)) * max(facing, 0.) * open : pass.rgb * max(facing, 0.) * open;
-  if (!studio && all(greaterThan(vWorld, vec3(202.9, 7., 2.))) && all(lessThan(vWorld, vec3(329.2, 202., 58.)))) {
+  vec3 sky = mix(vec3(.13, .07, .045), vec3(.20, .165, .15), n.y * .5 + .5) + vec3(.10, .09, .085) * max(-n.x, 0.);
+  vec3 light = whole ? sky + vec3(2.7, 2.04, 1.38) * max(facing, 0.) * open : pass.rgb * max(facing, 0.) * open;
+  if (all(greaterThan(vWorld, vec3(202.9, 7., 2.))) && all(lessThan(vWorld, vec3(329.2, 202., 58.)))) {
     vec3 way = vec3(258., 172., 84.) - vWorld;
     float far = length(way);
     light += vec3(1.5, 1.08, .7) * (max(dot(n, way / far), 0.) * .85 + .15) * 7200. / (far * far + 2400.) * .42 * (whole ? 1. : pass.a);
@@ -252,7 +237,6 @@ void main() {
     shade = base * light;
     shade += base * pow(1. - max(dot(n, e), 0.), 2.5) * .3 * light;
   }
-  shade *= veil;
   pixel = vec4(whole ? print(shade, gl_FragCoord.xy) : shade, 1.);
 }`;
 
@@ -284,25 +268,24 @@ out vec4 pixel;
 void main() {
   vec2 size = vec2(textureSize(image, 0));
   vec4 ink = texelFetch(image, ivec2(gl_FragCoord.x, size.y - gl_FragCoord.y), 0);
-  vec3 light = count > 0. ? texelFetch(wall, ivec2(gl_FragCoord.xy), 0).rgb / count * float(PASSES) : vec3(.1);
+  vec3 light = count > 0. ? texelFetch(wall, ivec2(gl_FragCoord.xy), 0).rgb / count * float(PASSES) : vec3(.27);
   pixel = vec4(ink.rgb * mix(.93, 1.08, smoothstep(.0, .5, light.r)), ink.a);
 }`;
 
 type Pass = { lamp: Vec; color: Vec; nudge: [number, number]; sunny: boolean };
-function passes(studio: boolean) {
+function passes() {
   const halton = (i: number, base: number) => {
     let [f, r] = [1, 0];
     for (; i > 0; i = Math.floor(i / base)) r += (i % base) * (f /= base);
     return r - 0.5;
   };
-  const key = studio ? LAMP : SUN;
-  const [suns, skies] = studio ? [26, 30] : [26, 46];
-  const spread = studio ? 0.11 : 0.02;
+  const [suns, skies] = [26, 46];
+  const spread = 0.02;
   const list: Pass[] = [];
   for (let i = 0; i < suns; i++) {
     const [a, r] = [i * 2.4, Math.sqrt((i + 0.5) / suns) * spread];
-    const lamp = unit([key[0] + Math.cos(a) * r, key[1] + Math.sin(a) * r * 0.7, key[2] + Math.sin(a) * r * 0.7]);
-    const color = (studio ? [3.3, 2.5, 1.65] : [2.7, 2.04, 1.38]).map((c) => c / suns) as Vec;
+    const lamp = unit([SUN[0] + Math.cos(a) * r, SUN[1] + Math.sin(a) * r * 0.7, SUN[2] + Math.sin(a) * r * 0.7]);
+    const color = [2.7, 2.04, 1.38].map((c) => c / suns) as Vec;
     list.push({ lamp, color, nudge: [0, 0], sunny: true });
   }
   for (let i = 0; i < skies; i++) {
@@ -311,8 +294,7 @@ function passes(studio: boolean) {
     const lamp: Vec = [Math.cos(a) * r, y, Math.sin(a) * r];
     const [side, back] = [Math.max(-lamp[0], 0) * Math.max(lamp[2] + 0.4, 0), Math.max(lamp[0] * 0.5 - lamp[2] * 0.8, 0)];
     const room = y > -0.1 ? [0.13 + side * 0.3 + back * 0.34, 0.105 + side * 0.28 + back * 0.15, 0.1 + side * 0.27 + back * 0.085] : [0.12, 0.055, 0.03];
-    const dark = y > 0 ? [0.02 + back * 0.24, 0.017 + back * 0.13, 0.015 + back * 0.075] : [0.012, 0.009, 0.007];
-    list.push({ lamp, color: (studio ? dark : room).map((c) => (c * 4) / skies) as Vec, nudge: [0, 0], sunny: false });
+    list.push({ lamp, color: room.map((c) => (c * 4) / skies) as Vec, nudge: [0, 0], sunny: false });
   }
   const mixed: Pass[] = [];
   const [sun, sky] = [list.slice(0, suns), list.slice(suns)];
@@ -325,10 +307,10 @@ function passes(studio: boolean) {
 type Loaded = Mesh & { array: WebGLVertexArrayObject; buffer: WebGLBuffer };
 type Film = { frame: WebGLFramebuffer; image: WebGLTexture; depth: WebGLRenderbuffer | null; size: string };
 const SHADOW_SIZE = 2048;
-const NAMES = ["lamp", "reach", "model", "camera", "nudge", "eye", "pass", "sunny", "studio", "kind", "self", "depths", "blocked", "image", "count", "wall"] as const;
+const NAMES = ["lamp", "reach", "model", "camera", "nudge", "eye", "pass", "sunny", "kind", "self", "depths", "blocked", "image", "count", "wall"] as const;
 type Program = { program: WebGLProgram; at: Record<(typeof NAMES)[number], WebGLUniformLocation | null> };
 
-type Layer = "back" | "front" | "both";
+type Layer = "back" | "front";
 
 export class Scene {
   private gl: WebGL2RenderingContext;
@@ -342,16 +324,15 @@ export class Scene {
   private shadow: WebGLFramebuffer;
   private cast = "";
   private films: Record<string, Film> = {};
-  private light: Pass[];
+  private light = passes();
   private done = 0;
   private copy: WebGLFramebuffer | null = null;
   readonly canRefine: boolean;
 
-  constructor(readonly canvas: HTMLCanvasElement, readonly studio = false) {
+  constructor(readonly canvas: HTMLCanvasElement) {
     const gl = canvas.getContext("webgl2", { alpha: true, antialias: true, premultipliedAlpha: true, powerPreference: "high-performance" });
     if (!gl) throw new Error("This browser can't draw 3D.");
     this.gl = gl;
-    this.light = passes(studio);
     this.depth = link(gl, DEPTH_VERTEX, DEPTH_FRAGMENT);
     this.solid = link(gl, VERTEX, FRAGMENT);
     this.add = link(gl, QUAD_VERTEX, ADD_FRAGMENT);
@@ -383,7 +364,6 @@ export class Scene {
     gl.useProgram(this.solid.program);
     gl.uniform1i(this.solid.at.depths, 1);
     gl.uniform1i(this.solid.at.blocked, 2);
-    gl.uniform1i(this.solid.at.studio, studio ? 1 : 0);
     gl.enable(gl.DEPTH_TEST);
   }
 
@@ -421,14 +401,13 @@ export class Scene {
 
   draw(things: Thing[], camera: Camera, look: Look, layer: Layer) {
     const gl = this.gl;
-    const key = this.studio ? LAMP : SUN;
     const cast = JSON.stringify([things.map(({ id, at, yaw, scale }) => [id, at, yaw, scale]), look]);
-    if (cast !== this.cast) this.throwShadows(things, look, key);
+    if (cast !== this.cast) this.throwShadows(things, look, SUN);
     this.cast = cast;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     if (layer === "front") gl.clear(gl.DEPTH_BUFFER_BIT);
     else this.clear();
-    this.fill(things, camera, look, layer, { lamp: key, color: [0, 0, 0], nudge: [0, 0], sunny: true }, 0);
+    this.fill(things, camera, look, layer, { lamp: SUN, color: [0, 0, 0], nudge: [0, 0], sunny: true }, 0);
   }
 
   restart() {
@@ -494,7 +473,7 @@ export class Scene {
     (gl as unknown as HtmlInCanvas).texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, element, { width, height });
   }
 
-  showPage(lit?: Layer) {
+  showPage(lit?: Layer, part?: DOMRect, scale = 1) {
     const gl = this.gl;
     if (this.page?.size !== `${this.canvas.width}x${this.canvas.height}`) return;
     gl.useProgram(this.print.program);
@@ -505,7 +484,12 @@ export class Scene {
     gl.activeTexture(gl.TEXTURE0);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    if (part) {
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(part.left * scale - 2, this.canvas.height - (part.bottom + 20) * scale, part.width * scale + 4, (part.height + 22) * scale);
+    }
     this.quad(this.print, this.page.image);
+    gl.disable(gl.SCISSOR_TEST);
   }
 
   dispose() {
@@ -582,16 +566,16 @@ export class Scene {
     gl.uniform1i(at.sunny, pass.sunny ? 1 : 0);
     gl.uniform2f(at.nudge, (pass.nudge[0] * 2) / w, (pass.nudge[1] * 2) / h);
     gl.uniform2f(at.self, 0, 1);
-    if (layer !== "front") {
-      for (const [id, kind, corners] of this.studio ? STONE : ROOM) {
+    if (layer === "back") {
+      for (const [id, kind, corners] of ROOM) {
         const mesh = (this.meshes.get(id) ?? this.keep(id, plane(corners))) as Loaded;
         gl.uniform1i(at.kind, kind);
         gl.uniformMatrix4fv(at.model, false, stand({ at: [0, 0, 0] }));
         gl.bindVertexArray(mesh.array);
         gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
       }
+      return;
     }
-    if (layer === "back") return;
     gl.uniform1i(at.kind, 0);
     for (const thing of things) {
       const mesh = this.load(thing.id, thing.parts) as Loaded;
@@ -609,7 +593,6 @@ const ROOM: [string, number, Vec[]][] = [
   ["plane wall", 1, [[-900, 0, 0], [1100, 0, 0], [-900, 700, 0], [1100, 700, 0]]],
   ["plane floor", 2, [[-900, 0, 700], [1100, 0, 700], [-900, 0, 0], [1100, 0, 0]]],
 ];
-const STONE: [string, number, Vec[]][] = [["plane stone", 3, [[-600, 0, 400], [600, 0, 400], [-600, 0, -900], [600, 0, -900]]]];
 
 function plane([a, b, c, d]: Vec[]): Mesh {
   const n = unit(cross([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]));

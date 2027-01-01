@@ -22,7 +22,7 @@ export const mcp: McpServer = new McpServer(components.mcp, {
   instructions: [
     "Manage the owner's showcase of things they own.",
     "To add something from a photo, look at the photo yourself, write the 3D model and send only the model and the text with add_item. Never send the photo, or any part of it, anywhere.",
-    "New items are private drafts. Tell the owner the name and summary, and what you left out to keep it private. Call set_visibility only after they agree.",
+    "New items are private drafts. The name is the only text shown, so use the owner's own words and add nothing. Tell the owner the name, and what you left out to keep it private. Call set_visibility only after they agree.",
     PRIVACY_GUIDE,
   ].join("\n"),
   scopes: {

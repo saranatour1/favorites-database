@@ -55,7 +55,7 @@ describe("the owner's key", () => {
   test("changes text and model in one call", async () => {
     const id = await insertItem(t);
     const { data } = await callTool(t, key, "update_item", { id, name: "Lamp", parts: [box, box] });
-    expect(data).toMatchObject({ name: "Lamp", summary: thing.summary });
+    expect(data).toMatchObject({ name: "Lamp" });
     expect((await tables(t)).models[0].parts).toHaveLength(2);
   });
 });

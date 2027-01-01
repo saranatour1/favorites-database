@@ -6,7 +6,6 @@ const vStand = v.object({ x: v.number(), z: v.number(), turn: v.number() });
 
 export const vItem = v.object({
   name: v.string(),
-  summary: v.string(),
   spot: vSpot,
   link: v.optional(v.string()),
   stand: v.optional(vStand),
@@ -53,7 +52,7 @@ export const vChanges = vNewItem.partial().omit("link", "stand").extend({
 export type Part = Infer<typeof vPart>;
 type Changes = Infer<typeof vChanges>;
 
-export const LIMITS = { parts: 160, points: 64, holes: 120, name: 60, summary: 280, category: 30, cm: 250 };
+export const LIMITS = { parts: 160, points: 64, holes: 120, name: 60, category: 30, cm: 250 };
 
 const inRange = (n: number, min: number, max: number) => n >= min && n <= max;
 const isVector = (a: number[], length: number, min: number, max: number) =>
@@ -102,12 +101,11 @@ function checkPart(part: Part, where: string) {
   );
 }
 
-export function checkItem({ name, summary, category, link, stand, parts }: Changes) {
+export function checkItem({ name, category, link, stand, parts }: Changes) {
   const text = (value: string | undefined, max: number) =>
     value === undefined || (value.trim() !== "" && value.length <= max);
   ensure(text(name, LIMITS.name), `"name" must be 1 to ${LIMITS.name} characters.`);
   ensure(text(category, LIMITS.category), `"category" must be 1 to ${LIMITS.category} characters.`);
-  ensure(!summary || summary.length <= LIMITS.summary, `"summary" must be at most ${LIMITS.summary} characters.`);
   ensure(
     link == null || (URL.canParse(link) && link.length <= 300 && /^https:\/\/[a-z0-9.-]+\.[a-z]+(\/[^?#\s]*)?$/i.test(link)),
     '"link" must be a plain https address, with nothing after a ? or #.',

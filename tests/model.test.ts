@@ -59,12 +59,11 @@ describe("the 3D model", () => {
   });
 });
 
-test("names, summaries and categories have limits", () => {
+test("names and categories have limits", () => {
   const long = (length: number) => "x".repeat(length);
-  expect(() => checkItem({ name: long(LIMITS.name), summary: long(LIMITS.summary), category: long(LIMITS.category) })).not.toThrow();
+  expect(() => checkItem({ name: long(LIMITS.name), category: long(LIMITS.category) })).not.toThrow();
   expect(() => checkItem({ name: "  " })).toThrow('"name"');
   expect(() => checkItem({ name: long(LIMITS.name + 1) })).toThrow('"name"');
-  expect(() => checkItem({ summary: long(LIMITS.summary + 1) })).toThrow('"summary"');
   expect(() => checkItem({ category: " " })).toThrow('"category"');
   expect(() => checkItem({ category: long(LIMITS.category + 1) })).toThrow('"category"');
 });
