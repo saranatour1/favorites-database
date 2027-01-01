@@ -1,0 +1,33 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --color-wall: #e3ab93;
+  --color-paper: #fff8ee;
+  --color-ink: #20282f;
+  --color-ink-soft: #454e57;
+  --color-teal: #1d4f5e;
+  --color-brass: #e9b44c;
+  --color-line: #d9c3b2;
+}
+
+@layer base {
+  html,
+  body,
+  #app {
+    height: 100%;
+  }
+  body {
+    @apply bg-wall font-sans text-ink;
+    color-scheme: light;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  button {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-ink);
+    outline-offset: 3px;
+  }
+}

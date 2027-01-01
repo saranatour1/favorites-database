@@ -1,0 +1,34 @@
+{
+  "name": "favorites-database",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:backend": "convex dev",
+    "build": "vite build",
+    "check": "svelte-check --tsconfig ./tsconfig.json && tsc --noEmit -p convex",
+    "test": "vitest run",
+    "deploy": "convex dev --once && static-hosting upload --build",
+    "samples": "node -e \"console.log(JSON.stringify({items:require('./samples/items.json')}))\" | xargs -0 convex run samples:add",
+    "samples:remove": "convex run samples:remove"
+  },
+  "dependencies": {
+    "@convex-dev/mcp": "0.1.0",
+    "@convex-dev/static-hosting": "0.2.2",
+    "convex": "1.52.0",
+    "convex-svelte": "0.15.1"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "7.4.0",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "22.20.8",
+    "convex-test": "0.0.76",
+    "svelte": "5.64.0",
+    "svelte-check": "4.8.2",
+    "tailwindcss": "4.3.5",
+    "typescript": "6.0.3",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
+  }
+}

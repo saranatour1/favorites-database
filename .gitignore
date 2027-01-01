@@ -1,0 +1,9 @@
+node_modules
+dist
+.convex
+.DS_Store
+
+# Never commit env files or keys
+.env
+.env.*
+!.env.example

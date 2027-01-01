@@ -1,0 +1,286 @@
+import type { Part } from "../../convex/model";
+
+/**
+ * Turns an item's parts into triangles. Each vertex is 20 bytes: position
+ * (3 floats), normal (3 signed bytes and padding), colour (3 bytes) and finish.
+ */
+export const STRIDE = 20;
+export type Mesh = { data: ArrayBuffer; count: number; min: Vec3; max: Vec3 };
+type Vec3 = [number, number, number];
+type Vec2 = [number, number];
+type Emit = (x: number, y: number, z: number, nx: number, ny: number, nz: number) => void;
+
+const FINISH = { matte: 0, satin: 85, metal: 170, glow: 255 };
+const TURN = Math.PI * 2;
+const SMOOTH = Math.cos(0.75); // Corners sharper than about 43 degrees stay hard.
+
+export function buildMesh(parts: Part[]): Mesh {
+  const values: number[] = [];
+  const min: Vec3 = [Infinity, Infinity, Infinity];
+  const max: Vec3 = [-Infinity, -Infinity, -Infinity];
+
+  for (const part of parts) {
+    const turn = rotation(part.rot ?? [0, 0, 0]);
+    const rgb = parseInt(part.color.slice(1), 16);
+    const finish = FINISH[part.finish ?? "matte"];
+    const emit: Emit = (x, y, z, nx, ny, nz) => {
+      const p = turn(x, y, z);
+      const n = turn(nx, ny, nz);
+      const length = Math.hypot(...n) || 1;
+      for (let i = 0; i < 3; i++) {
+        p[i] += part.at[i];
+        min[i] = Math.min(min[i], p[i]);
+        max[i] = Math.max(max[i], p[i]);
+      }
+      values.push(p[0], p[1], p[2], n[0] / length, n[1] / length, n[2] / length, rgb, finish);
+    };
+    SHAPES[part.shape](part, emit);
+  }
+
+  const count = values.length / 8;
+  const data = new ArrayBuffer(count * STRIDE);
+  const view = new DataView(data);
+  for (let i = 0; i < count; i++) {
+    const at = i * STRIDE;
+    const v = i * 8;
+    for (let k = 0; k < 3; k++) view.setFloat32(at + k * 4, values[v + k], true);
+    for (let k = 0; k < 3; k++) view.setInt8(at + 12 + k, Math.round(values[v + 3 + k] * 127));
+    view.setUint8(at + 16, values[v + 6] >> 16);
+    view.setUint8(at + 17, (values[v + 6] >> 8) & 255);
+    view.setUint8(at + 18, values[v + 6] & 255);
+    view.setUint8(at + 19, values[v + 7]);
+  }
+  return { data, count, min, max };
+}
+
+function rotation([rx, ry, rz]: number[]) {
+  const [sx, cx, sy, cy, sz, cz] = [rx, ry, rz].flatMap((d) => {
+    const a = (d * Math.PI) / 180;
+    return [Math.sin(a), Math.cos(a)];
+  });
+  return (x: number, y: number, z: number): Vec3 => {
+    [y, z] = [y * cx - z * sx, y * sx + z * cx];
+    [x, z] = [x * cy + z * sy, -x * sy + z * cy];
+    [x, y] = [x * cz - y * sz, x * sz + y * cz];
+    return [x, y, z];
+  };
+}
+
+const SHAPES: Record<Part["shape"], (part: Part, emit: Emit) => void> = {
+  box({ size: [w, h, d], round = 0 }, emit) {
+    const r = round * Math.min(w, d) * 0.5;
+    const outline: Vec2[] = [];
+    const corners: [number, number, number][] = [
+      [1, 1, 0],
+      [-1, 1, 1],
+      [-1, -1, 2],
+      [1, -1, 3],
+    ];
+    for (const [x, y, quarter] of corners) {
+      const steps = r > 0 ? 6 : 0;
+      for (let i = 0; i <= steps; i++) {
+        const a = ((quarter + i / Math.max(steps, 1)) * TURN) / 4;
+        outline.push([
+          x * (w / 2 - r) + (r && Math.cos(a) * r),
+          y * (d / 2 - r) + (r && Math.sin(a) * r),
+        ]);
+      }
+    }
+    // The outline is the plan seen from below, so its axis points up.
+    const bevel = Math.min(Math.min(w, h, d) * 0.12, 0.5);
+    prism(outline, h, bevel, (x, y, z, nx, ny, nz) => emit(x, z, -y, nx, nz, -ny));
+  },
+
+  extrude({ size: [w, h, d], points = [] }, emit) {
+    const outline = points.map(([x, y]): Vec2 => [x * w, y * h]);
+    prism(outline, d, Math.min(d * 0.46, Math.min(w, h) * 0.07, 2.5), emit);
+  },
+
+  cylinder({ size: [w, h, d], taper = 1 }, emit) {
+    lathe([[0, 0], [1, 0], [taper, 1], [0, 1]], w, h, d, emit);
+  },
+
+  lathe({ size: [w, h, d], points = [] }, emit) {
+    lathe(points as Vec2[], w, h, d, emit);
+  },
+
+  sphere({ size: [w, h, d] }, emit) {
+    const ring = Array.from({ length: 15 }, (_, i): Vec2 => {
+      const a = (i / 14) * Math.PI;
+      return [Math.sin(a), 0.5 - Math.cos(a) / 2];
+    });
+    lathe(ring, w, h, d, emit);
+  },
+
+  torus({ size: [w, tube, d] }, emit) {
+    const point = (i: number, j: number): [Vec3, Vec3] => {
+      const a = (i / 32) * TURN;
+      const b = (j / 12) * TURN;
+      const out = Math.cos(b) * tube * 0.5;
+      const normal: Vec3 = [Math.cos(a) * Math.cos(b), Math.sin(b), Math.sin(a) * Math.cos(b)];
+      return [
+        [Math.cos(a) * (w / 2 - tube / 2 + out), Math.sin(b) * tube * 0.5, Math.sin(a) * (d / 2 - tube / 2 + out)],
+        normal,
+      ];
+    };
+    for (let i = 0; i < 32; i++) {
+      for (let j = 0; j < 12; j++) quad(emit, point(i, j), point(i, j + 1), point(i + 1, j + 1), point(i + 1, j));
+    }
+  },
+};
+
+type Corner = [Vec3, Vec3];
+function quad(emit: Emit, a: Corner, b: Corner, c: Corner, d: Corner) {
+  for (const [p, n] of [a, b, c, a, c, d]) emit(...p, ...n);
+}
+
+/** Spins a [radius, height] profile around y. */
+function lathe(profile: Vec2[], w: number, h: number, d: number, emit: Emit) {
+  const size = Math.max(w, d);
+  const steps = size > 12 ? 36 : size > 3 ? 24 : 14;
+  const p = profile.map(([r, y]): Vec2 => [r, (y - 0.5) * h]);
+  const slopes = p.slice(1).map(([r, y], i): Vec2 => {
+    const dr = ((r - p[i][0]) * (w + d)) / 4;
+    const dy = y - p[i][1];
+    const length = Math.hypot(dr, dy) || 1;
+    return [dy / length, -dr / length];
+  });
+  const blend = (a: Vec2, b: Vec2 | undefined): Vec2 =>
+    b && a[0] * b[0] + a[1] * b[1] > SMOOTH ? [a[0] + b[0], a[1] + b[1]] : a;
+  const corner = (k: number, n: Vec2, i: number): Corner => {
+    const a = (i / steps) * TURN;
+    const [c, s] = [Math.cos(a), Math.sin(a)];
+    return [
+      [(c * p[k][0] * w) / 2, p[k][1], (s * p[k][0] * d) / 2],
+      [(c * n[0]) / w, n[1] / ((w + d) / 2), (s * n[0]) / d],
+    ];
+  };
+  slopes.forEach((n, k) => {
+    const low = blend(n, slopes[k - 1]);
+    const high = blend(n, slopes[k + 1]);
+    for (let i = 0; i < steps; i++) {
+      quad(emit, corner(k, low, i), corner(k + 1, high, i), corner(k + 1, high, i + 1), corner(k, low, i + 1));
+    }
+  });
+}
+
+/** Pushes an outline through z, with rounded-over front and back edges. */
+function prism(source: Vec2[], depth: number, bevel: number, emit: Emit) {
+  let outline = source.filter((p, i) => {
+    const q = source[(i + 1) % source.length];
+    return Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-4;
+  });
+  if (outline.length < 3) return;
+  if (area(outline) < 0) outline = outline.reverse();
+
+  const count = outline.length;
+  const edges = outline.map((p, i): Vec2 => {
+    const q = outline[(i + 1) % count];
+    const length = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    return [(q[1] - p[1]) / length, (p[0] - q[0]) / length];
+  });
+  bevel = Math.min(bevel, thinnest(outline, edges) * 0.4);
+  const before = (i: number) => edges[(i + count - 1) % count];
+  const miter = outline.map((_, i): Vec2 => {
+    const [a, b] = [before(i), edges[i]];
+    const k = Math.max(1 + a[0] * b[0] + a[1] * b[1], 0.35);
+    return [(a[0] + b[0]) / k, (a[1] + b[1]) / k];
+  });
+  const normalAt = (corner: number, edge: number): Vec2 => {
+    const [a, b] = [before(corner), edges[corner]];
+    if (a[0] * b[0] + a[1] * b[1] < SMOOTH) return edges[edge];
+    const length = Math.hypot(a[0] + b[0], a[1] + b[1]);
+    return [(a[0] + b[0]) / length, (a[1] + b[1]) / length];
+  };
+
+  // From the back face, over the edge, along the side, to the front face.
+  const rings: { z: number; inset: number; tilt: number }[] = [];
+  const steps = 4;
+  for (let i = 0; i <= steps; i++) {
+    const a = (1 - i / steps) * (Math.PI / 2);
+    rings.push({ z: -depth / 2 + bevel * (1 - Math.sin(a)), inset: bevel * (1 - Math.cos(a)), tilt: -a });
+  }
+  for (const ring of [...rings].reverse()) rings.push({ z: -ring.z, inset: ring.inset, tilt: -ring.tilt });
+
+  const at = (i: number, inset: number): Vec2 => [
+    outline[i][0] - miter[i][0] * inset,
+    outline[i][1] - miter[i][1] * inset,
+  ];
+  for (let k = 0; k + 1 < rings.length; k++) {
+    for (let i = 0; i < count; i++) {
+      const j = (i + 1) % count;
+      const corner = (c: number, ring: (typeof rings)[number]): Corner => {
+        const [x, y] = at(c, ring.inset);
+        const [nx, ny] = normalAt(c, i);
+        const out = Math.cos(ring.tilt);
+        return [
+          [x, y, ring.z],
+          [nx * out, ny * out, Math.sin(ring.tilt)],
+        ];
+      };
+      quad(emit, corner(i, rings[k]), corner(j, rings[k]), corner(j, rings[k + 1]), corner(i, rings[k + 1]));
+    }
+  }
+
+  const cap = outline.map((_, i) => at(i, bevel));
+  for (const triangle of triangulate(cap)) {
+    for (const i of triangle) emit(cap[i][0], cap[i][1], depth / 2, 0, 0, 1);
+    for (const i of [...triangle].reverse()) emit(cap[i][0], cap[i][1], -depth / 2, 0, 0, -1);
+  }
+}
+
+/** The shortest way across the shape, so a bevel can't fold a thin strip over. */
+function thinnest(outline: Vec2[], edges: Vec2[]) {
+  let least = Infinity;
+  outline.forEach((p, i) => {
+    const q = outline[(i + 1) % outline.length];
+    const [x, y] = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+    const [dx, dy] = [-edges[i][0], -edges[i][1]];
+    outline.forEach((a, k) => {
+      if (k === i) return;
+      const b = outline[(k + 1) % outline.length];
+      const [ex, ey] = [b[0] - a[0], b[1] - a[1]];
+      const det = dx * ey - dy * ex;
+      if (Math.abs(det) < 1e-9) return;
+      const far = ((a[0] - x) * ey - (a[1] - y) * ex) / det;
+      const along = ((a[0] - x) * dy - (a[1] - y) * dx) / det;
+      if (far > 1e-6 && along >= 0 && along <= 1) least = Math.min(least, far);
+    });
+  });
+  return least;
+}
+
+function area(points: Vec2[]) {
+  return points.reduce((sum, [x, y], i) => {
+    const [u, v] = points[(i + 1) % points.length];
+    return sum + (x * v - u * y) / 2;
+  }, 0);
+}
+
+const cross = (a: Vec2, b: Vec2, c: Vec2) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+
+/** Ear clipping. Outlines have at most 64 points, so it stays quick. */
+function triangulate(points: Vec2[]): number[][] {
+  const left = points.map((_, i) => i);
+  const triangles: number[][] = [];
+  while (left.length > 3) {
+    let best = -1;
+    for (let i = 0; i < left.length && best < 0; i++) {
+      const [a, b, c] = [left[(i + left.length - 1) % left.length], left[i], left[(i + 1) % left.length]];
+      const [pa, pb, pc] = [points[a], points[b], points[c]];
+      if (cross(pa, pb, pc) <= 1e-9) continue;
+      const blocked = left.some((k) => {
+        if (k === a || k === b || k === c) return false;
+        const p = points[k];
+        return cross(pa, pb, p) >= 0 && cross(pb, pc, p) >= 0 && cross(pc, pa, p) >= 0;
+      });
+      if (!blocked) best = i;
+    }
+    // A crossed outline has no clean ear. Clip anything, so it still draws.
+    const i = Math.max(best, 0);
+    triangles.push([left[(i + left.length - 1) % left.length], left[i], left[(i + 1) % left.length]]);
+    left.splice(i, 1);
+  }
+  triangles.push(left);
+  return triangles;
+}
