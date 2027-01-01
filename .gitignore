@@ -13,3 +13,4 @@ dist
 *.webp
 *.heic
 *.gif
+!/public/og.jpg

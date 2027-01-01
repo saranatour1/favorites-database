@@ -52,7 +52,7 @@ npx convex login
 npm run deploy
 ```
 
-This updates your **development** deployment. It pushes the Convex functions, builds the site and uploads it with [`@convex-dev/static-hosting`](https://www.npmjs.com/package/@convex-dev/static-hosting). A cloud deployment then serves it at `https://<deployment>.convex.site`.
+This updates your **development** deployment. It pushes the Convex functions, builds the site and uploads it with [`@convex-dev/static-hosting`](https://www.npmjs.com/package/@convex-dev/static-hosting). A cloud deployment then serves it at `https://<deployment>.convex.site`. The link preview tags in `index.html` hold the full address of the site, so change them if yours is different.
 
 For production, run this instead. Production has its own items.
 
