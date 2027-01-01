@@ -19,6 +19,7 @@ type Matrix = Float32Array;
 export type Camera = { eye: Vec; look: Vec; fov: number; shift: [number, number] };
 export type Thing = { id: string; parts: () => Part[]; at: Vec; yaw?: number; scale?: number; seed?: number };
 export type Look = { centre: Vec; radius: number };
+export type Shade = { spare: number[]; dim: number; soft: number };
 
 const SUN = unit([-0.6, 0.5, 0.62]);
 
@@ -33,13 +34,19 @@ vec3 toLight(vec3 p) {
 }`;
 
 const TONE = `
+uniform vec4 spare;
+uniform float dim;
+uniform float soft;
 float grain(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 vec3 tone(vec3 c) {
   c *= .86;
   c = c * (2.51 * c + .03) / (c * (2.43 * c + .59) + .14);
   return pow(clamp(c, 0., 1.), vec3(1. / 2.2));
 }
-vec3 print(vec3 c, vec2 at) { return max(tone(c) + (grain(at) - .5) * .022, 0.); }`;
+vec3 print(vec3 c, vec2 at) {
+  c *= 1. - dim * smoothstep(0., 1., length(max(abs(at - spare.xy) - spare.zw * .6, 0.)) / soft);
+  return max(tone(c) + (grain(at) - .5) * .022, 0.);
+}`;
 
 const DEPTH_VERTEX = `${COMMON}
 layout(location=0) in vec3 position;
@@ -307,7 +314,7 @@ function passes() {
 type Loaded = Mesh & { array: WebGLVertexArrayObject; buffer: WebGLBuffer };
 type Film = { frame: WebGLFramebuffer; image: WebGLTexture; depth: WebGLRenderbuffer | null; size: string };
 const SHADOW_SIZE = 2048;
-const NAMES = ["lamp", "reach", "model", "camera", "nudge", "eye", "pass", "sunny", "kind", "self", "depths", "blocked", "image", "count", "wall"] as const;
+const NAMES = ["lamp", "reach", "model", "camera", "nudge", "eye", "pass", "sunny", "kind", "self", "depths", "blocked", "image", "count", "wall", "spare", "dim", "soft"] as const;
 type Program = { program: WebGLProgram; at: Record<(typeof NAMES)[number], WebGLUniformLocation | null> };
 
 type Layer = "back" | "front";
@@ -328,6 +335,7 @@ export class Scene {
   private done = 0;
   private copy: WebGLFramebuffer | null = null;
   readonly canRefine: boolean;
+  shade: Shade = { spare: [0, 0, 1, 1], dim: 0, soft: 0.3 };
 
   constructor(readonly canvas: HTMLCanvasElement) {
     const gl = canvas.getContext("webgl2", { alpha: true, antialias: true, premultipliedAlpha: true, powerPreference: "high-performance" });
@@ -442,9 +450,18 @@ export class Scene {
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.useProgram(this.develop.program);
     gl.uniform1f(this.develop.at.count, this.done);
+    this.darken(this.develop);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     this.quad(this.develop, this.film(layer, false).image);
+  }
+
+  private darken({ at }: Program) {
+    const [w, h] = [this.canvas.width, this.canvas.height];
+    const [x, y, wide, tall] = this.shade.spare;
+    this.gl.uniform4f(at.spare, x * w, (1 - y) * h, wide * w, tall * h);
+    this.gl.uniform1f(at.dim, this.shade.dim);
+    this.gl.uniform1f(at.soft, h * this.shade.soft);
   }
 
   clear() {
@@ -486,7 +503,7 @@ export class Scene {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     if (part) {
       gl.enable(gl.SCISSOR_TEST);
-      gl.scissor(part.left * scale - 2, this.canvas.height - (part.bottom + 20) * scale, part.width * scale + 4, (part.height + 22) * scale);
+      gl.scissor(part.left * scale, this.canvas.height - part.bottom * scale, part.width * scale, part.height * scale);
     }
     this.quad(this.print, this.page.image);
     gl.disable(gl.SCISSOR_TEST);
@@ -566,6 +583,7 @@ export class Scene {
     gl.uniform1i(at.sunny, pass.sunny ? 1 : 0);
     gl.uniform2f(at.nudge, (pass.nudge[0] * 2) / w, (pass.nudge[1] * 2) / h);
     gl.uniform2f(at.self, 0, 1);
+    this.darken(this.solid);
     if (layer === "back") {
       for (const [id, kind, corners] of ROOM) {
         const mesh = (this.meshes.get(id) ?? this.keep(id, plane(corners))) as Loaded;
@@ -645,6 +663,22 @@ export function outline(points: number[][], camera: Camera, aspect: number) {
   const at = points.map((p) => times(lens, p)).map(([x, y, , w]) => [(x / w + 1) / 2, (1 - y / w) / 2]);
   const [xs, ys] = [at.map((p) => p[0]), at.map((p) => p[1])];
   return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+}
+export function covers({ data, count }: Mesh, thing: Pick<Thing, "at" | "yaw" | "scale">, camera: Camera, aspect: number) {
+  const [lens, model, view] = [project(camera, aspect), stand(thing), new DataView(data)];
+  const flat = new Float32Array(count * 2);
+  for (let i = 0; i < count; i++) {
+    const [x, y, , w] = times(lens, times(model, [0, 4, 8].map((byte) => view.getFloat32(i * STRIDE + byte, true))));
+    flat.set([(x / w + 1) / 2, (1 - y / w) / 2], i * 2);
+  }
+  return (x: number, y: number) => {
+    for (let i = 0; i < flat.length; i += 6) {
+      const turn = (a: number, b: number) => (flat[i + b] - flat[i + a]) * (y - flat[i + a + 1]) - (flat[i + b + 1] - flat[i + a + 1]) * (x - flat[i + a]);
+      const [a, b, c] = [turn(0, 2), turn(2, 4), turn(4, 0)];
+      if ((a > 0 && b > 0 && c > 0) || (a < 0 && b < 0 && c < 0)) return true;
+    }
+    return false;
+  };
 }
 export const bounds = (mesh: Mesh, thing: Pick<Thing, "at" | "yaw" | "scale">) => corners(mesh).map((p) => times(stand(thing), p).slice(0, 3));
 

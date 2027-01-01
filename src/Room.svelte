@@ -1,9 +1,10 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { furniture } from "./lib/furniture";
+  import { face, label, touches, type Box } from "./lib/label";
   import { CLOSET, DESK, drawn, type Spot } from "./lib/layout";
   import { clamp, mix } from "./lib/motion";
-  import { bounds, canDrawHtml, framed, outline, pick, Scene, type Camera, type DrawableCanvas, type Look, type Vec } from "./lib/scene";
+  import { bounds, canDrawHtml, covers, framed, outline, pick, Scene, type Camera, type DrawableCanvas, type Look, type Shade, type Vec } from "./lib/scene";
 
   let { desk, racks }: { desk: Spot[]; racks: Spot[][] } = $props();
 
@@ -63,10 +64,18 @@
     fov: mix(a.fov, b.fov, t),
     shift: [mix(a.shift[0], b.shift[0], t), mix(a.shift[1], b.shift[1], t)],
   });
+  const shadeFor = (camera: Camera, one: Spot | undefined, dim: number): Shade => {
+    if (!one || (near && unsaid(one))) return { spare: [0.5, 0.5, 1, 1], dim: 0, soft: 0.3 };
+    const { left, right, top, bottom } = outline(bounds(scene!.load(one.thing.id, one.thing.parts), one.thing), camera, width / height);
+    const [wide, tall] = [(right - left) / 2, (bottom - top) / 2];
+    return { spare: [(left + right) / 2, (top + bottom) / 2, wide, tall], dim, soft: near ? 0.3 : 0.13 };
+  };
+  const unsaid = ({ item }: Spot) => item.category === "clothes";
   const smooth = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
 
   let frame = 0;
-  let trip: { from: Camera; to: Camera; rise: number; look: Look; open: [number, number]; began: number; ms: number } | null = null;
+  let trip: { from: Camera; to: Camera; rise: number; look: Look; open: [number, number]; shade: [Shade, Shade]; began: number; ms: number } | null = null;
+  let glance: { shade: [Shade, Shade]; began: number } | null = null;
   let camera: Camera | null = null;
   let open = 0;
   let shown = false;
@@ -81,11 +90,19 @@
       const lift = Math.sin(Math.PI * smooth(t)) * trip.rise;
       camera.eye = camera.eye.map((v, i) => v + [0, 0.45, 0.9][i] * lift) as Vec;
       open = mix(trip.open[0], trip.open[1], smooth(clamp(trip.open[1] ? t * 1.6 : t * 1.6 - 0.6, 0, 1)));
+      scene.shade = blend(trip.shade, smooth(t));
       if (t === 1) arrive();
       scene.restart();
       shown = false;
       compose();
       return void wake();
+    }
+    if (glance) {
+      const t = Math.min((now - glance.began) / 260, 1);
+      scene.shade = blend(glance.shade, smooth(t));
+      if (t === 1) glance = null;
+      compose();
+      wake();
     }
     if (!scene.canRefine) return;
     const done = scene.refine(stuff(), camera, resting(), ["back", "front"], 3);
@@ -96,12 +113,18 @@
     if (done < 1) wake();
   }
 
+  const blend = ([from, to]: [Shade, Shade], t: number): Shade => ({ spare: from.spare.map((v, i) => mix(v, to.spare[i], t)), dim: mix(from.dim, to.dim, t), soft: mix(from.soft, to.soft, t) });
+  const fading = (to: Shade): [Shade, Shade] => {
+    const from = scene!.shade;
+    return [from.dim ? from : { ...to, dim: 0 }, to.dim ? to : { ...from, dim: 0 }];
+  };
+
   const resting = () => LOOKS[open ? "closet" : "desk"];
 
   function arrive() {
     trip = null;
     arrived = true;
-    if (near) tick().then(() => stage.querySelector<HTMLElement>("a.marker")?.focus({ preventScroll: true }));
+    if (near && follow) tick().then(() => stage.querySelector<HTMLElement>("a.marker")?.focus({ preventScroll: true }));
   }
 
   function stuff() {
@@ -117,14 +140,14 @@
     const layer = (name: "back" | "front") => (shown ? scene!.show(name) : scene!.draw(things, camera!, look, name));
     scene.clear();
     layer("back");
-    if (canDrawHtml) scene.showPage(shown ? "back" : undefined);
+    const tag = canDrawHtml && sheet?.querySelector(".label");
+    if (canDrawHtml && !(tag && near)) scene.showPage(shown ? "back" : undefined);
     else if (back) {
       back.getContext("2d", { alpha: false })!.drawImage(scene.canvas, 0, 0);
       scene.clear();
     }
     layer("front");
-    const marker = canDrawHtml && sheet?.querySelector(".marker");
-    if (marker) scene.showPage(undefined, marker.getBoundingClientRect(), scene.canvas.width / width);
+    if (tag) scene.showPage(undefined, tag.getBoundingClientRect(), scene.canvas.width / width);
   }
 
   const density = () => Math.min(devicePixelRatio, 2, 2600 / width);
@@ -168,8 +191,10 @@
       const moved = camera && size === latest;
       latest = size;
       hovered = null;
+      glance = null;
       shown = false;
       scene!.restart();
+      const shade = shadeFor(to, spot, 0.78);
       if (moved && !calm) {
         const far = Math.hypot(...to.look.map((v, i) => v - camera!.look[i]));
         const crossing = doors !== open;
@@ -179,12 +204,14 @@
           rise: near ? clamp(far * 0.35, 0, 70) : 0,
           look: crossing ? LOOKS.both : LOOKS[doors ? "closet" : "desk"],
           open: [open, doors],
+          shade: fading(shade),
           began: performance.now(),
           ms: crossing ? 1700 : clamp(700 + far * 5, 800, 1200),
         };
         arrived = false;
       } else {
         [camera, open] = [to, doors];
+        scene!.shade = shade;
         arrive();
       }
       if (canDrawHtml) (scene!.canvas as DrawableCanvas).requestPaint();
@@ -192,13 +219,25 @@
       wake();
     });
   });
+  $effect(() => {
+    const one = spots.find(({ item }) => item._id === hovered);
+    untrack(() => {
+      if (!scene || !goal || near || trip) return;
+      const shade = shadeFor(goal, one, 0.66);
+      if (!shade.dim && !scene.shade.dim) return;
+      glance = { shade: fading(shade), began: performance.now() - (calm ? 1000 : 0) };
+      wake();
+    });
+  });
   let latest = "";
+  let follow = false;
 
-  function go(id: string | null) {
+  function go(id: string | null, byButton = false) {
     const from = near;
     if (id === near) return;
     if (id && rackOf(id) >= 0) page = rackOf(id);
     near = id;
+    follow = byButton;
     if (!id) tick().then(() => stage.querySelector<HTMLElement>(`[data-item="${CSS.escape(from!)}"]:not(.sr-only)`)?.focus({ preventScroll: true }));
   }
   function step(by: number) {
@@ -236,22 +275,48 @@
   const boxes = $derived(
     scene && goal ? desk.map(({ item, thing }) => ({ item, box: outline(bounds(scene!.load(thing.id, thing.parts), thing), whole, width / height) })) : [],
   );
+  let lettered = $state(false);
+  document.fonts.load(face(30)).finally(() => (lettered = true));
+  const seen = ({ thing }: Spot): Box => {
+    const { left, right, top, bottom } = outline(bounds(scene!.load(thing.id, thing.parts), thing), goal!, width / height);
+    return { left: left * width, right: right * width, top: top * height, bottom: bottom * height };
+  };
   const marked = $derived.by(() => {
-    if (!scene || !arrived || !goal) return;
-    const { item, thing } = spot ?? [...desk, ...racks.flat()].find((one) => one.item._id === hovered) ?? {};
-    if (!item || !thing || (near && item.category === "clothes")) return;
-    const box = outline(bounds(scene.load(thing.id, thing.parts), thing), goal, width / height);
-    const half = Math.min(width, item.name.length * 9 + 50) / 2;
-    return { item, x: clamp(((box.left + box.right) / 2) * width, half, width - half), y: clamp(box.top * height, 84, height - 20) };
+    if (!scene || !arrived || !goal || !lettered) return;
+    const one = spot ?? spots.find(({ item }) => item._id === hovered);
+    if (!one || (near && unsaid(one))) return;
+    const box = seen(one);
+    const others = spots.filter((other) => other !== one).map(seen);
+    if (!near) others.push({ left: 0, right: width, top: 0, bottom: height * 0.2 });
+    const { item } = one;
+    const fixed = solids().slice(spots.length);
+    const pale = (x: number, y: number) => pick(fixed, goal, width / height, x / width, y / height) === "furniture desk";
+    const { lines, size, side, text, end } = label(item.name, !!near && !!item.link, box, others, width, height, !near, pale);
+    const solid = covers(scene.load(one.thing.id, one.thing.parts), one.thing, goal, width / height);
+    const dot = touches(end, box, (x, y) => solid(x / width, y / height) && pick(solids(), goal, width / height, x / width, y / height) === one.thing.id);
+    const room = Math.ceil(size * 2.8);
+    const [left, top] = [Math.min(text.left, dot.x) - room, Math.min(text.top, dot.y) - room];
+    return {
+      item,
+      lines,
+      size,
+      side,
+      whole: { left, top, width: Math.max(text.right, dot.x) + room - left, height: Math.max(text.bottom, dot.y) + room - top },
+      text: { left: text.left - left, top: text.top - top, width: text.right - text.left },
+      line: { x: dot.x - left, y: dot.y - top, long: Math.hypot(end.x - dot.x, end.y - dot.y), turn: Math.atan2(end.y - dot.y, end.x - dot.x) },
+    };
   });
+  const px = (box: Record<string, number>) => Object.entries(box).map(([side, size]) => `${side}:${size}px`).join(";");
+
+  const solids = () => [
+    ...spots.map(({ thing, item }) => ({ thing, parts: drawn(item) })),
+    ...furniture(near && rackOf(near) >= 0 ? 1 : 0).map((thing) => ({ thing, parts: thing.parts() })),
+  ];
 
   function under(event: PointerEvent | MouseEvent) {
     if (!camera || (event.target as Element).closest("button, a")) return null;
     const [x, y] = [event.clientX / width, event.clientY / height];
-    const solid = [
-      ...spots.map(({ thing, item }) => ({ thing, parts: drawn(item) })),
-      ...furniture(open).map((thing) => ({ thing, parts: thing.parts() })),
-    ];
+    const solid = solids();
     for (const [dx, dy] of [[0, 0], [12, 0], [-12, 0], [0, 12], [0, -12], [9, 9], [-9, 9], [9, -9], [-9, -9]]) {
       const hit = pick(solid, camera, width / height, x + dx / width, y + dy / height);
       const found = spots.find(({ thing }) => thing.id === hit);
@@ -269,12 +334,19 @@
 
 {#snippet marker()}
   {#if marked}
-    <svelte:element
-      this={near && marked.item.link ? "a" : "span"}
-      class="marker"
-      style="left:{marked.x}px;top:{marked.y}px"
-      {...near && marked.item.link ? { href: marked.item.link, target: "_blank", rel: "noopener noreferrer" } : {}}
-    >{marked.item.name}</svelte:element>
+    {#key `${marked.item._id} ${!!near}`}
+      <div class={["label", marked.side, { glance: !near }]} style={px(marked.whole)}>
+        <i class="line" style="left:{marked.line.x}px;top:{marked.line.y}px;width:{marked.line.long}px;rotate:{marked.line.turn}rad"></i>
+        <i class="dot" style="left:{marked.line.x}px;top:{marked.line.y}px"></i>
+        <svelte:element
+          this={near && marked.item.link ? "a" : "span"}
+          class="marker"
+          style="{px(marked.text)};font-size:{marked.size}px"
+          {...near && marked.item.link ? { href: marked.item.link, target: "_blank", rel: "noopener noreferrer" } : {}}
+          >{marked.lines.join("\n")}{#if near && marked.item.link}<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 10 10 2M3.5 2H10v6.5" /></svg>{/if}</svelte:element
+        >
+      </div>
+    {/key}
   {/if}
 {/snippet}
 
@@ -286,7 +358,7 @@
         aria-label={item.name}
         data-item={item._id}
         style="left:{box.left * 100}%;top:{box.top * 100}%;width:{(box.right - box.left) * 100}%;height:{(box.bottom - box.top) * 100}%"
-        onclick={() => go(item._id)}
+        onclick={() => go(item._id, true)}
         onfocus={(event) => event.currentTarget.matches(":focus-visible") && (hovered = item._id)}
         onblur={() => (hovered = null)}
       ></button>
@@ -295,7 +367,7 @@
       <button
         class="sr-only"
         data-item={item._id}
-        onclick={() => go(item._id)}
+        onclick={() => go(item._id, true)}
         onfocus={(event) => event.currentTarget.matches(":focus-visible") && (hovered = item._id)}
         onblur={() => (hovered = null)}>{item.name}</button
       >
@@ -400,35 +472,105 @@
     opacity: 0;
     transition: opacity 200ms linear;
   }
+  .label {
+    position: absolute;
+    pointer-events: none;
+    --wait: 320ms;
+    --draw: 560ms;
+  }
+  .glance {
+    --wait: 90ms;
+    --draw: 220ms;
+  }
+  .line,
+  .dot,
   .marker {
     position: absolute;
-    translate: -50% calc(-100% - 18px);
-    width: max-content;
-    max-width: calc(100vw - 16px);
-    padding: 7px 13px 8px;
-    color: var(--color-ink);
+  }
+  .line {
+    height: 1px;
     background: var(--color-paper);
-    font-size: 18px;
+    transform-origin: 0 50%;
+    animation: reach var(--draw) var(--ease) backwards;
+  }
+  .dot {
+    width: 7px;
+    height: 7px;
+    margin: -3px;
+    border-radius: 50%;
+    background: var(--color-paper);
+    animation: rise 160ms linear backwards;
+  }
+  .marker {
+    color: var(--color-amber);
+    font-style: italic;
     font-weight: 500;
-    line-height: 1.25;
-    text-align: center;
+    line-height: 1.12;
+    white-space: pre;
+    text-shadow: 0 0 4px rgb(24 8 4 / 0.6);
+    isolation: isolate;
+    animation: rise var(--draw) var(--ease) var(--wait) backwards;
   }
   .marker::after {
     content: "";
     position: absolute;
-    left: 50%;
-    top: 100%;
-    width: 1px;
-    height: 14px;
-    background: var(--color-paper);
+    inset: -1.7em -2.7em;
+    z-index: -1;
+    background: radial-gradient(closest-side, rgb(24 8 4 / 0.74), rgb(24 8 4 / 0.62) 35%, rgb(24 8 4 / 0.3) 65%, rgb(24 8 4 / 0.08) 86%, transparent);
   }
-  .marker:focus-visible {
-    outline-color: var(--color-ink);
-    outline-offset: -4px;
+  .glance .marker::after {
+    opacity: 0.6;
+  }
+  .left .marker {
+    text-align: right;
+  }
+  .above .marker,
+  .below .marker {
+    text-align: center;
   }
   a.marker {
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 4px;
+    pointer-events: auto;
+    text-decoration: underline 1px transparent;
+    text-underline-offset: 0.18em;
+  }
+  a.marker::before {
+    content: "";
+    position: absolute;
+    inset: -10px -14px;
+  }
+  a.marker:hover,
+  a.marker:focus-visible {
+    text-decoration-color: currentColor;
+  }
+  a.marker:focus-visible {
+    outline-offset: 10px;
+    border-radius: 2px;
+  }
+  svg {
+    display: inline-block;
+    width: 0.44em;
+    height: 0.44em;
+    margin-left: 0.32em;
+    vertical-align: 0.06em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.3;
+  }
+  @keyframes reach {
+    from {
+      scale: 0 1;
+    }
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .line,
+    .dot,
+    .marker {
+      animation: none;
+    }
   }
 </style>
