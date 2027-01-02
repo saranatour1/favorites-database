@@ -1,5 +1,4 @@
-import type { Part } from "../../convex/model";
-import { buildMesh, STRIDE, type Mesh } from "./mesh";
+import { buildMesh, STRIDE, type Mesh, type Shape } from "./mesh";
 
 type HtmlInCanvas = {
   texElementSubImage2D(target: number, level: number, x: number, y: number, element: Element, config: { width: number; height: number }): void;
@@ -17,7 +16,7 @@ export type Vec = [number, number, number];
 type Matrix = Float32Array;
 
 export type Camera = { eye: Vec; look: Vec; fov: number; shift: [number, number] };
-export type Thing = { id: string; parts: () => Part[]; at: Vec; yaw?: number; scale?: number; seed?: number };
+export type Thing = { id: string; parts: () => Shape[]; at: Vec; yaw?: number; scale?: number; seed?: number };
 export type Look = { centre: Vec; radius: number };
 export type Shade = { spare: number[]; dim: number; soft: number };
 
@@ -398,7 +397,7 @@ export class Scene {
     gl.enable(gl.DEPTH_TEST);
   }
 
-  load(id: string, parts: () => Part[]): Mesh {
+  load(id: string, parts: () => Shape[]): Mesh {
     return this.meshes.get(id) ?? this.keep(id, buildMesh(parts()));
   }
 
@@ -802,7 +801,7 @@ export function framed(points: number[][], box: { left: number; top: number; rig
   return camera;
 }
 
-export function pick(things: { thing: Thing; parts: Part[] }[], { eye, look, fov, shift }: Camera, aspect: number, x: number, y: number) {
+export function pick(things: { thing: Thing; parts: Shape[] }[], { eye, look, fov, shift }: Camera, aspect: number, x: number, y: number) {
   const back = unit([eye[0] - look[0], eye[1] - look[1], eye[2] - look[2]]);
   const side = unit(cross([0, 1, 0], back));
   const up = cross(back, side);

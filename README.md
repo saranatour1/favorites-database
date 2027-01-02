@@ -105,7 +105,7 @@ npx convex run items:remove '{"id":"<id>"}'
 - `category`: a plain word such as technology, home, clothes, shoes, bag or book. Use one that exists when it fits, as a new word makes a new category.
 - `spot`: `desk` or `closet`. In the closet, clothes hang on the rail and shoes stand under them.
 - `link` (optional): the maker's own page, as a plain `https` address. Anything with a `?` or `#` is refused, which keeps out most tracking and affiliate codes.
-- `stand` (optional): `{ x, z, turn }`, the middle of the item in cm from the left and back edges of the desk, and the degrees it's turned. Without it, the item gets the first free space.
+- `stand` (optional): `{ x, z, turn }`, the middle of the item in cm from the left and back edges of the desk, and the degrees it's turned. Without it, the item gets the first free space. The cables between the devices have fixed ends in `src/lib/cables.ts`, so move those too when a monitor, the MacBook, the Mac mini or the dock moves.
 - `parts`: the 3D model, described below
 
 ### Models

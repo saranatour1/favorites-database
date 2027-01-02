@@ -1,4 +1,5 @@
 import type { Part } from "../../convex/model";
+import { cables } from "./cables";
 import { CLOSET, CUBBIES, DESK } from "./layout";
 import type { Thing, Vec } from "./scene";
 
@@ -72,6 +73,7 @@ export function furniture(open: number): Thing[] {
   return [
     { id: "furniture desk", parts: () => desk, at: DESK.at },
     { id: "furniture mat", parts: () => mat, at: DESK.at },
+    { id: "furniture cables", parts: () => cables, at: [DESK.at[0], DESK.height, DESK.at[2]] },
     { id: "furniture closet", parts: () => closet, at: CLOSET.at },
     { id: "furniture left door", parts: () => door(1), at: from([0, 0, depth]), yaw: -hinge },
     { id: "furniture right door", parts: () => door(-1), at: from([width, 0, depth]), yaw: hinge },

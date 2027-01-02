@@ -2,6 +2,7 @@ import type { Part } from "../../convex/model";
 
 export const STRIDE = 20;
 export type Mesh = { data: ArrayBuffer; count: number; min: Vec3; max: Vec3 };
+export type Shape = Omit<Part, "shape"> & { shape: Part["shape"] | "tube" };
 type Vec3 = [number, number, number];
 type Vec2 = [number, number];
 type Emit = (x: number, y: number, z: number, nx: number, ny: number, nz: number) => void;
@@ -10,7 +11,7 @@ const FINISH = { matte: 0, leather: 42, satin: 85, metal: 170, pearl: 212, glow:
 const TURN = Math.PI * 2;
 const SMOOTH = Math.cos(0.75);
 
-export function buildMesh(parts: Part[]): Mesh {
+export function buildMesh(parts: Shape[]): Mesh {
   const values: number[] = [];
   const min: Vec3 = [Infinity, Infinity, Infinity];
   const max: Vec3 = [-Infinity, -Infinity, -Infinity];
@@ -91,7 +92,7 @@ export function rotation([rx, ry, rz]: number[]) {
   };
 }
 
-const SHAPES: Record<Part["shape"], (part: Part, emit: Emit) => void> = {
+const SHAPES: Record<Shape["shape"], (part: Shape, emit: Emit) => void> = {
   box({ size: [w, h, d], round = 0 }, emit) {
     const r = round * Math.min(w, d) * 0.5;
     const outline: Vec2[] = [];
@@ -214,6 +215,30 @@ const SHAPES: Record<Part["shape"], (part: Part, emit: Emit) => void> = {
       for (let j = 0; j < 20; j++) quad(emit, point(i, j), point(i, j + 1), point(i + 1, j + 1), point(i + 1, j));
     }
   },
+
+  tube({ size: [thick], points = [] }, emit) {
+    const path = strand(points as Vec3[]);
+    let side: Vec3 = [0.3, 0.9, 0.3];
+    const rings = path.map((p, i) => {
+      const [a, b] = [path[Math.max(i - 1, 0)], path[Math.min(i + 1, path.length - 1)]];
+      const ahead = b.map((v, k) => v - a[k]);
+      const long = Math.hypot(...ahead);
+      const [x, y, z] = ahead.map((v) => v / long);
+      const lean = side[0] * x + side[1] * y + side[2] * z;
+      const flat = [side[0] - x * lean, side[1] - y * lean, side[2] - z * lean];
+      const size = Math.hypot(...flat);
+      const [u, v, w] = (side = flat.map((n) => n / size) as Vec3);
+      const over = [y * w - z * v, z * u - x * w, x * v - y * u];
+      return Array.from({ length: 13 }, (_, k): Corner => {
+        const [c, s] = [Math.cos((k / 12) * TURN), Math.sin((k / 12) * TURN)];
+        const n = side.map((value, j) => value * c + over[j] * s) as Vec3;
+        return [p.map((value, j) => value + (n[j] * thick) / 2) as Vec3, n];
+      });
+    });
+    rings.slice(1).forEach((ring, i) => {
+      for (let k = 0; k < 12; k++) quad(emit, rings[i][k], rings[i][k + 1], ring[k + 1], ring[k]);
+    });
+  },
 };
 
 type Corner = [Vec3, Vec3];
@@ -221,7 +246,7 @@ type Corner = [Vec3, Vec3];
 const HOLE_PITCH = 1.34;
 const HOLE_DEPTH = 0.2;
 
-function shellSurface({ size: [w, h, d], points = [], round = 0.5 }: Pick<Part, "size" | "points" | "round">) {
+function shellSurface({ size: [w, h, d], points = [], round = 0.5 }: Pick<Shape, "size" | "points" | "round">) {
   const end = points.length - 1;
   const bend = 1 - round * 0.5;
   const spot = (u: number, a: number): Vec3 => {
@@ -299,6 +324,24 @@ function curve(points: Vec2[], closed: boolean): Vec2[] {
     }
   }
   return out;
+}
+
+export function strand(points: Vec3[]): Vec3[] {
+  const gap = (i: number) => Math.hypot(...points[i].map((v, k) => v - points[i - 1][k])) ** 0.5;
+  const at = points.reduce<number[]>((sum, _, i) => [...sum, i ? sum[i - 1] + gap(i) : 0], []);
+  const slope = (i: number, k: number) => {
+    const [a, b] = [Math.max(i - 1, 0), Math.min(i + 1, points.length - 1)];
+    return (points[b][k] - points[a][k]) / (at[b] - at[a]);
+  };
+  return points.slice(1).flatMap((q, i) => {
+    const [p, wide] = [points[i], at[i + 1] - at[i]];
+    const steps = Math.ceil(wide ** 2 / 0.45);
+    return Array.from({ length: steps + (i === points.length - 2 ? 1 : 0) }, (_, n) => {
+      const t = n / steps;
+      const [a, b, c, d] = [2 * t ** 3 - 3 * t * t + 1, t ** 3 - 2 * t * t + t, 3 * t * t - 2 * t ** 3, t ** 3 - t * t];
+      return p.map((v, k) => a * v + b * wide * slope(i, k) + c * q[k] + d * wide * slope(i + 1, k)) as Vec3;
+    });
+  });
 }
 
 function lathe(profile: Vec2[], w: number, h: number, d: number, emit: Emit) {
