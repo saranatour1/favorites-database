@@ -40,6 +40,13 @@ const CABLES: Cable[] = [
     through: [[148.4, 1.1, 52.6], [150.8, 0.34, 50.9], [153.2, 0.22, 47.6], [154.8, 0.2, 42], [156, 0.2, 35], [155.4, 0.2, 29], [151.6, 0.2, 25], [145, 0.2, 22.2], [136, 0.2, 20], [126, 0.2, 18.4], [119.8, 0.2, 15.6], [117.7, 0.2, 11], [117.4, 0.4, 6.4], [116.2, 2.2, 3.4], [113.9, 6.4, 2], [112.5, 9.5, 2.9]],
     to: { ...upright(usbA), at: [112.1, 10.6, 10.05], yaw: 180 },
   },
+  {
+    thick: 0.5,
+    color: "#141517",
+    from: { ...upright(usbC), band: undefined, at: [109.88, 7.6, 19.95], yaw: 0 },
+    through: [[109.84, 7.29, 24.38], [109.77, 6.66, 25.11], [109.6, 4.83, 25.97], [109.23, 2.88, 26.38], [108.51, 1.02, 26.24], [106.91, 0.27, 25.49], [105.17, 0.28, 24.43], [103.55, 0.26, 23.19], [102.11, 0.27, 21.76], [101.41, 0.28, 19.89], [101.46, 0.28, 17.86], [102.06, 0.28, 15.94], [103.68, 0.28, 14.89], [105.49, 0.28, 15.39], [106.32, 0.29, 17.2], [106, 0.36, 19.16], [104.82, 0.47, 20.78], [102.93, 0.83, 21.11], [101.17, 0.83, 20.2], [100.32, 0.65, 18.41], [100.04, 0.53, 16.39], [100.04, 0.47, 15.38]],
+    to: { ...usbC, band: undefined, at: [100.75, 0.36, 10.1], yaw: 0 },
+  },
 ];
 
 const way = ({ yaw }: Plug): Spot => (yaw === undefined ? [0, -1, 0] : [Math.sin((yaw * Math.PI) / 180), 0, Math.cos((yaw * Math.PI) / 180)]);
@@ -53,7 +60,7 @@ function housing(plug: Plug, thick: number): Shape[] {
   const neck = (far: number, size: number, high: number, taper = 1): Shape => ({ shape: "cylinder", at: out(plug, far), size: [size, high, size], rot, color, taper, finish: "satin" });
   const block = (far: number, [w, t]: number[], high: number, tint: string, round: number, finish: Shape["finish"]): Shape => ({ shape: "box", at: out(plug, far), size: [w, high, t], rot, color: tint, round, finish });
   return [
-    block(0, metal, 0.4, "#a5a8ac", 0.5, "metal"),
+    block(-0.24, metal, 0.64, "#a5a8ac", 0.5, "metal"),
     block(0.08 + long / 2, [wide, tall], long, color, 0.55, "satin"),
     ...(band ? [block(end - NECK - 0.2, [wide * 0.8, tall * 0.8].map((v) => Math.min(v, thick * 1.35)), 0.4, band, 1, "satin")] : []),
     neck(end - NECK / 2, thick * 1.35, NECK, 0.8),
